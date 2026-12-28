@@ -1,10 +1,12 @@
 import { addDays, entriesOn, type Entry } from '../../../shared/calendar.ts';
+import { euros } from '../../../shared/money.ts';
 import type { State } from '../../../shared/types.ts';
 import { api } from '../api.ts';
-import { longDay } from '../format.ts';
+import { inSentence, longDay } from '../format.ts';
 import { useNow } from '../hooks.ts';
 import { asksMe, isMine, isOpen } from '../model.ts';
-import { useStore } from '../store.tsx';
+import { go } from '../router.ts';
+import { nameOf, useStore } from '../store.tsx';
 import { IconButton, Tick } from '../ui.tsx';
 import { AskCard, EntryRows, useEntryActions } from './Rows.tsx';
 
@@ -33,6 +35,20 @@ function Header({ title, today }: { title: string; today: string }) {
   );
 }
 
+/** Tonight's dinner and, for adults, the next bill when it is due within a week. */
+function Cards({ today }: { today: string }) {
+  const { state } = useStore();
+  const meal = state.meals.find((m) => m.date === today);
+  const bill = state.bills.find((b) => b.due <= addDays(today, 7));
+  if (!meal && !bill) return null;
+  return (
+    <div className="cards">
+      {meal && <button type="button" className="card pad" onClick={() => go('/food')}><span className="small">Dinner</span><br /><strong>{meal.title}</strong>{meal.cookId && <><br /><span className="small">{nameOf(state.members, meal.cookId)} cooks</span></>}</button>}
+      {bill && <button type="button" className="card pad" onClick={() => go('/money')}><span className="small">{bill.due < today ? 'Late bill' : `Bill due ${inSentence(bill.due, today)}`}</span><br /><strong>{bill.title}</strong><br /><span className="small">{euros(bill.cents)}</span></button>}
+    </div>
+  );
+}
+
 const isToDo = (e: Entry) => !e.done && !(e.type === 'item' && e.item.kind === 'event');
 
 export function Today() {
@@ -45,6 +61,7 @@ export function Today() {
       {late.length > 0 && <section className="stack"><h2>Left from before</h2><EntryRows entries={late} late /></section>}
       {mine.length > 0 && <section className="stack"><h2>Yours</h2><EntryRows entries={mine} /></section>}
       {others.length > 0 && <section className="stack"><h2>Everyone else</h2><EntryRows entries={others} /></section>}
+      <Cards today={today} />
       {!mine.length && !others.length && !late.length && <p className="lead">Nothing is planned for today. Use “Add anything” to add a chore, an event or a note.</p>}
     </div>
   );
@@ -77,6 +94,7 @@ export function ChildToday() {
         <div className="waiting row" key={i.id}><span className="grow" style={{ fontSize: 17, fontWeight: 550 }}>{i.title}</span>
           <button type="button" className="btn" onClick={() => void act(() => api('PATCH', `/items/${i.id}`, { people: [state.me.id], date: i.date && i.date >= today ? i.date : today }), `${i.title} is yours. Thank you!`)}>I’ll take it</button></div>
       ))}</section>}
+      <Cards today={today} />
     </div>
   );
 }

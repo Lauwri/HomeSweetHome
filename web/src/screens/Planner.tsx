@@ -17,6 +17,7 @@ export function Planner({ view, date, today }: { view: Exclude<View, 'backlog'>;
   const [person, setPerson] = useState<number | null>(null);
   const backlog = backlogOf(state);
   const picked = backlog.find((i) => i.id === pickedId);
+  const dinnerOn = (d: string) => state.meals.find((m) => m.date === d)?.title;
   const move = (to: string) => go(planPath(view, to), true);
 
   const shown = (d: string) => entriesOn(state, d).filter((e) => person === null || e.type === 'note' || e.item.everyone || isOpen(e.item) || involved(e.item).includes(person));
@@ -41,6 +42,7 @@ export function Planner({ view, date, today }: { view: Exclude<View, 'backlog'>;
       </div>
       <div className="planner">
         <div className="scroll">
+          {view === 'day' && dinnerOn(date) && <p className="small" style={{ paddingBottom: 10 }}>Dinner: {dinnerOn(date)}</p>}
           {view === 'day' && <Day key={date} date={date} entries={shown(date)} person={person} placing={!!picked} onPlace={place} onAdd={(start, people) => setSheet({ type: 'add', preset: { date, start, people } })} />}
           {view === 'week' && (
             <div className="week">
@@ -50,6 +52,7 @@ export function Planner({ view, date, today }: { view: Exclude<View, 'backlog'>;
                   {shown(d).map((e) => <Pill key={e.key} entry={e} />)}
                   {picked ? <button type="button" className="drop" style={{ minHeight: 48 }} onClick={() => place(d)}>Put it here</button>
                     : <button type="button" className="icon-btn bare" aria-label={`Add something on ${longDay(d)}`} onClick={() => setSheet({ type: 'add', preset: { date: d } })}><span aria-hidden="true" style={{ fontSize: 22, color: 'var(--dash)' }}>+</span></button>}
+                  {dinnerOn(d) && <button type="button" className="dinner" onClick={() => go('/food')}><span className="small">Dinner</span><br /><strong>{dinnerOn(d)}</strong></button>}
                 </section>
               ))}
             </div>

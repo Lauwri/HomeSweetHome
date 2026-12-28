@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp } from '../server/app.ts';
 import { openDb, type DB } from '../server/db.ts';
-import type { State } from '../shared/types.ts';
+import type { Money, State } from '../shared/types.ts';
 
 const BASE = 'http://home.test';
 let db: DB;
@@ -227,5 +227,117 @@ describe('notes', () => {
     const id = (await ben.ok('POST', '/api/lists', { name: 'Trip', icon: 'tent', color: '#0E6E78', share: annId })).id;
     await ann.ok('DELETE', `/api/members/${benId}`);
     expect((await ann.state()).lists.find((l) => l.id === id)).toMatchObject({ share: 'me', ownerId: annId });
+  });
+});
+
+describe('food', () => {
+  it('puts a meal’s ingredients on the list once, and adds up what is already there', async () => {
+    await kid.ok('POST', '/api/shopping', { title: 'Potatoes', qty: '1 kg' });
+    await ann.ok('PUT', '/api/meals/2026-12-28', { title: 'Soup', cookId: benId, ingredients: [{ title: 'potatoes', qty: '500 g' }, { title: 'Salmon fillet', qty: '' }] });
+    await ann.ok('POST', '/api/meals/2026-12-28/shop');
+    expect((await ann.call('POST', '/api/meals/2026-12-28/shop')).status).toBe(409);
+    expect((await ann.state()).shopping.map((s) => [s.title, s.qty, s.aisle])).toEqual([['Potatoes', '1 kg + 500 g', 'Fruit and vegetables'], ['Salmon fillet', '', 'Meat and fish']]);
+    // A new cook does not reopen the shopping; new ingredients do.
+    await ann.ok('PUT', '/api/meals/2026-12-28', { title: 'Soup', cookId: null, ingredients: [{ title: 'potatoes', qty: '500 g' }, { title: 'Salmon fillet', qty: '' }] });
+    expect((await ann.state()).meals[0]!.shopped).toBe(true);
+    await ann.ok('PUT', '/api/meals/2026-12-28', { title: 'Soup', cookId: null, ingredients: [{ title: 'Dill', qty: '' }] });
+    expect((await ann.state()).meals[0]!.shopped).toBe(false);
+  });
+  it('remembers where people find things', async () => {
+    await ann.ok('POST', '/api/shopping', { title: 'Tofu' });
+    const id = (await ann.state()).shopping[0]!.id;
+    await kid.ok('PATCH', `/api/shopping/${id}`, { aisle: 'Dairy', done: true });
+    await ann.ok('DELETE', '/api/shopping/done');
+    await ann.ok('POST', '/api/shopping', { title: 'tofu' });
+    expect((await ann.state()).shopping).toMatchObject([{ aisle: 'Dairy', done: false }]);
+  });
+  it('lets only adults plan meals, and stays in the household', async () => {
+    expect((await kid.call('PUT', '/api/meals/2026-12-28', { title: 'Cake', cookId: null, ingredients: [] })).status).toBe(403);
+    await ann.ok('POST', '/api/shopping', { title: 'Milk' });
+    const id = (await ann.state()).shopping[0]!.id;
+    const eve = await signIn('eve@example.com', 'Eve');
+    await eve.ok('POST', '/api/household', { name: 'Next door', myName: 'Eve' });
+    expect((await eve.call('PATCH', `/api/shopping/${id}`, { done: true })).status).toBe(404);
+    await eve.ok('DELETE', `/api/shopping/${id}`);
+    expect((await ann.state()).shopping).toHaveLength(1);
+    expect((await eve.state()).shopping).toEqual([]);
+  });
+});
+
+describe('money', () => {
+  const money = (b: Browser = ann, month = '2026-12'): Promise<Money> => b.ok('GET', `/api/money/${month}`);
+  const expense = (over: object) => ({ title: 'Gift', cents: 3001, date: '2026-12-20', paidBy: annId, kind: 'split', categoryId: null, people: [annId, benId], ...over });
+
+  it('is closed to children, every part of it', async () => {
+    await ann.ok('POST', '/api/money/bills', { title: 'Power', cents: 8420, due: '2026-12-30', categoryId: null, repeat: 1 });
+    expect((await ann.state()).bills).toHaveLength(1);
+    expect((await kid.state()).bills).toEqual([]);
+    expect(JSON.stringify(await kid.state())).not.toContain('Power');
+    for (const [method, path] of [['GET', '/api/money/2026-12'], ['PUT', '/api/money/categories'], ['POST', '/api/money/bills'], ['PUT', '/api/money/bills/1'], ['DELETE', '/api/money/bills/1'],
+      ['POST', '/api/money/bills/1/pay'], ['POST', '/api/money/expenses'], ['PUT', '/api/money/expenses/1'], ['DELETE', '/api/money/expenses/1'], ['POST', '/api/money/settlements'], ['DELETE', '/api/money/settlements/1']] as const)
+      expect((await kid.call(method, path, method === 'GET' ? undefined : {})).status, `${method} ${path}`).toBe(403);
+    expect((await ann.call('POST', '/api/money/expenses', expense({ people: [annId, kidId] }))).status).toBe(400);
+  });
+  it('is closed to other households', async () => {
+    const eve = await signIn('eve@example.com', 'Eve');
+    await eve.ok('POST', '/api/household', { name: 'Next door', myName: 'Eve' });
+    await ann.ok('POST', '/api/money/bills', { title: 'Power', cents: 8420, due: '2026-12-30', categoryId: null, repeat: 1 });
+    await ann.ok('POST', '/api/money/expenses', expense({}));
+    const category = (await money()).categories[0]!.id;
+    const eveId = (await eve.state()).me.id;
+    const seen = await money(eve);
+    expect([seen.splits, seen.balances, Object.values(seen.names)]).toEqual([[], [], ['Eve']]);
+    const mine = expense({ paidBy: eveId, kind: 'budget', people: [] });
+    for (const [method, path, data] of [
+      ['PUT', '/api/money/expenses/1', mine], ['DELETE', '/api/money/expenses/1'], ['DELETE', '/api/money/bills/1'], ['POST', '/api/money/bills/1/pay', { due: '2026-12-30', date: '2026-12-30' }],
+      ['POST', '/api/money/expenses', { ...mine, categoryId: category }], ['POST', '/api/money/expenses', { ...mine, paidBy: annId }], ['PUT', '/api/money/categories', [{ id: category, name: 'x', cents: 1 }]],
+    ] as const) expect((await eve.call(method, path, data)).status, `${method} ${path}`).toBe(404);
+  });
+  it('splits to the cent and settles once', async () => {
+    await ann.ok('POST', '/api/money/expenses', expense({}));
+    await ben.ok('POST', '/api/money/expenses', expense({ title: 'Takeaway', cents: 2000, paidBy: benId }));
+    const m = await money();
+    expect(m.balances.reduce((n, b) => n + b.cents, 0)).toBe(0);
+    expect(m.transfers).toEqual([{ from: benId, to: annId, cents: 500 }]);
+    const settle = { ...m.transfers[0], date: '2026-12-28' };
+    await ben.ok('POST', '/api/money/settlements', settle);
+    expect((await ben.call('POST', '/api/money/settlements', settle)).status).toBe(409);
+    expect((await money()).transfers).toEqual([]);
+    expect((await money()).expenses).toEqual([]);
+  });
+  it('keeps a person until they are settled, and their past expenses after that', async () => {
+    await ben.ok('POST', '/api/money/expenses', expense({ paidBy: benId }));
+    expect((await ann.call('DELETE', `/api/members/${benId}`)).status).toBe(409);
+    expect((await ann.call('PATCH', `/api/members/${benId}`, { role: 'child' })).status).toBe(409);
+    await ann.ok('POST', '/api/money/settlements', { ...(await money()).transfers[0], date: '2026-12-28' });
+    await ann.ok('DELETE', `/api/members/${benId}`);
+    const m = await money();
+    expect([m.splits.length, m.names[benId], m.transfers]).toEqual([1, 'Ben', []]);
+    expect((await ann.state()).members.map((p) => p.name)).toEqual(['Ann', 'Kim']);
+    // The email is free to start or join another household.
+    await signIn('ben@example.com', 'Ben').then((b) => b.ok('POST', '/api/household', { name: 'New', myName: 'Ben' }));
+  });
+  it('books a paid bill once and moves it on', async () => {
+    const category = (await money()).categories[1]!.id;
+    await ann.ok('POST', '/api/money/bills', { title: 'Rent', cents: 90000, due: '2027-01-31', categoryId: category, repeat: 1 });
+    const { id } = (await ann.state()).bills[0]!;
+    await ann.ok('POST', `/api/money/bills/${id}/pay`, { due: '2027-01-31', date: '2027-01-30' });
+    expect((await ben.call('POST', `/api/money/bills/${id}/pay`, { due: '2027-01-31', date: '2027-01-30' })).status).toBe(409);
+    expect((await ann.state()).bills[0]!.due).toBe('2027-02-28');
+    await ann.ok('POST', `/api/money/bills/${id}/pay`, { due: '2027-02-28', date: '2027-02-28' });
+    expect((await ann.state()).bills[0]!.due).toBe('2027-03-31');
+    expect((await money(ann, '2027-01')).expenses).toMatchObject([{ title: 'Rent', cents: 90000, categoryId: category, paidBy: annId }]);
+    await ann.ok('POST', '/api/money/bills', { title: 'Fine', cents: 100, due: '2027-01-05', categoryId: null, repeat: null });
+    const once = (await ann.state()).bills.find((b) => b.title === 'Fine')!.id;
+    await ann.ok('POST', `/api/money/bills/${once}/pay`, { due: '2027-01-05', date: '2027-01-05' });
+    expect((await ann.state()).bills).toHaveLength(1);
+  });
+  it('keeps expenses when their category goes', async () => {
+    const [first, ...rest] = (await money()).categories;
+    await ann.ok('POST', '/api/money/expenses', expense({ kind: 'budget', categoryId: first!.id }));
+    await ann.ok('PUT', '/api/money/categories', [...rest, { id: null, name: 'Pets', cents: 5000 }]);
+    const m = await money();
+    expect(m.categories.at(-1)).toMatchObject({ name: 'Pets', cents: 5000 });
+    expect(m.expenses).toMatchObject([{ categoryId: null, cents: 3001 }]);
   });
 });

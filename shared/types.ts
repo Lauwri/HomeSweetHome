@@ -1,3 +1,6 @@
+import type { Aisle } from './aisles.ts';
+import type { Transfer } from './money.ts';
+
 export type Role = 'adult' | 'child';
 export type Repeat = 'daily' | 'weekly' | 'biweekly' | 'monthly';
 
@@ -59,6 +62,70 @@ export interface Note {
   done: boolean;
 }
 
+export interface Ingredient { title: string; qty: string }
+
+export interface Meal {
+  id: number;
+  date: string;
+  title: string;
+  cookId: number | null;
+  ingredients: Ingredient[];
+  /** True once the ingredients are on the shopping list. */
+  shopped: boolean;
+}
+
+export interface ShoppingItem {
+  id: number;
+  title: string;
+  qty: string;
+  aisle: Aisle;
+  done: boolean;
+}
+
+export type BillRepeat = 1 | 3 | 12;
+
+export interface Bill {
+  id: number;
+  title: string;
+  cents: number;
+  due: string;
+  categoryId: number | null;
+  /** Months between bills; null for one that comes once. */
+  repeat: BillRepeat | null;
+}
+
+export interface Category { id: number; name: string; /** Monthly budget in cents. */ cents: number }
+
+export interface Expense {
+  id: number;
+  title: string;
+  cents: number;
+  date: string;
+  paidBy: number;
+  /** Paid from the shared budget, or split between `people`. */
+  kind: 'budget' | 'split';
+  categoryId: number | null;
+  people: number[];
+}
+
+export interface Settlement { id: number; from: number; to: number; cents: number; date: string }
+
+/** Only ever sent to adults. */
+export interface Money {
+  month: string;
+  categories: Category[];
+  /** Budget expenses of `month`. */
+  expenses: Expense[];
+  /** The latest split costs and settlements, newest first. */
+  splits: Expense[];
+  settlements: Settlement[];
+  /** What each adult is owed (positive) or owes (negative), over all time. */
+  balances: { id: number; cents: number }[];
+  transfers: Transfer[];
+  /** Names of everyone the figures mention, also those who have left. */
+  names: Record<number, string>;
+}
+
 export interface State {
   me: Member;
   household: { id: number; name: string };
@@ -68,6 +135,10 @@ export interface State {
   ticks: string[];
   lists: NoteList[];
   notes: Note[];
+  meals: Meal[];
+  shopping: ShoppingItem[];
+  /** Always empty for children. */
+  bills: Bill[];
 }
 
 export interface Me {

@@ -9,11 +9,12 @@ import { z } from 'zod';
 import { addDays, localDate } from '../shared/calendar.ts';
 import { ICONS, LIST_COLORS, PERSON_COLORS, type Involved, type Item, type Me, type Member, type Note, type NoteList, type State } from '../shared/types.ts';
 import type { DB } from './db.ts';
+import { foodRoutes, foodState } from './food.ts';
+import { adultsOnly, body, day, fail, idParam, name, title, type Env, type MemberRow, type UserRow } from './http.ts';
 import type { SendMail } from './mail.ts';
+import { addDefaultCategories, balancesOf, billsOf, moneyRoutes } from './money.ts';
 
 interface Options { db: DB; baseUrl: string; sendMail: SendMail; trustProxy?: boolean }
-interface MemberRow { id: number; household_id: number; user_id: number | null; name: string; role: 'adult' | 'child'; color: string }
-interface UserRow { id: number; email: string | null; name: string }
 interface ItemRow {
   id: number; household_id: number; kind: 'chore' | 'event'; title: string; everyone: number; date: string | null; start: string | null; end: string | null; minutes: number | null;
   repeat: Item['repeat']; adults_only: number; created_by: number | null; done_at: number | null;
@@ -21,7 +22,6 @@ interface ItemRow {
 }
 interface ListRow { id: number; household_id: number; name: string; icon: string; color: string; share: 'all' | 'me' | 'member'; share_with: number | null; owner_id: number | null }
 interface NoteRow { id: number; list_id: number; title: string; body: string; date: string | null; start: string | null; end: string | null; flagged: number; urgent: number; done_at: number | null }
-type Env = { Variables: { user: UserRow; member: MemberRow } };
 
 const MINUTE = 60_000;
 const DAY = 24 * 60 * MINUTE;
@@ -33,15 +33,8 @@ const COOKIE = 'household_session';
 const hash = (secret: string) => createHash('sha256').update(secret).digest('hex');
 const secret = () => randomBytes(32).toString('base64url');
 
-const fail = (status: 400 | 401 | 403 | 404 | 409 | 429, message: string) => new HTTPException(status, { message });
-
-const name = z.string().trim().min(1).max(60);
-const title = z.string().trim().min(1).max(200);
 const email = z.string().trim().toLowerCase().max(200).pipe(z.email());
-const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine((d) => {
-  const t = Date.parse(`${d}T00:00:00Z`);
-  return !Number.isNaN(t) && new Date(t).toISOString().startsWith(d);
-}, 'Not a real date').nullable();
+const date = day.nullable();
 const time = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).nullable();
 const role = z.enum(['adult', 'child']);
 const itemFields = z.object({
@@ -57,17 +50,6 @@ export function createApp({ db, baseUrl, sendMail, trustProxy = false }: Options
   const secure = baseUrl.startsWith('https:');
 
   // --- helpers -------------------------------------------------------------
-
-  async function body<T extends z.ZodType>(c: Context, schema: T): Promise<z.infer<T>> {
-    const parsed = schema.safeParse(await c.req.json().catch(() => undefined));
-    if (!parsed.success) throw fail(400, 'Something in that form is missing or not valid.');
-    return parsed.data;
-  }
-  const idParam = (c: Context) => {
-    const id = Number(c.req.param('id'));
-    if (!Number.isSafeInteger(id)) throw fail(404, 'Not found.');
-    return id;
-  };
 
   const attempts = new Map<string, { count: number; resetAt: number }>();
   function limit(key: string, max: number, windowMs: number) {
@@ -227,6 +209,7 @@ export function createApp({ db, baseUrl, sendMail, trustProxy = false }: Options
       const { id } = db.prepare('INSERT INTO households (name, created_at) VALUES (?, ?) RETURNING id').get(input.name, Date.now()) as { id: number };
       db.prepare("INSERT INTO members (household_id, user_id, name, role, color) VALUES (?, ?, ?, 'adult', ?)").run(id, user.id, input.myName, PERSON_COLORS[0]);
       db.prepare("INSERT INTO lists (household_id, name, icon, color, share) VALUES (?, 'House notes', 'home', ?, 'all')").run(id, LIST_COLORS[0]);
+      addDefaultCategories(db, id);
     })();
     return c.json({ ok: true });
   });
@@ -243,7 +226,6 @@ export function createApp({ db, baseUrl, sendMail, trustProxy = false }: Options
     await next();
     if (!['GET', 'HEAD'].includes(c.req.method) && c.res.ok) changed(member.household_id);
   });
-  const adultsOnly = (me: MemberRow) => { if (me.role !== 'adult') throw fail(403, 'Only adults can do that.'); };
 
   api.get('/events', (c) => {
     const { household_id } = c.get('member');
@@ -298,11 +280,13 @@ export function createApp({ db, baseUrl, sendMail, trustProxy = false }: Options
     return c.json({
       me: toMember(me),
       household: db.prepare('SELECT id, name FROM households WHERE id = ?').get(hid) as State['household'],
-      members: (db.prepare('SELECT * FROM members WHERE household_id = ? ORDER BY id').all(hid) as MemberRow[]).map(toMember),
+      members: (db.prepare('SELECT * FROM members WHERE household_id = ? AND removed_at IS NULL ORDER BY id').all(hid) as MemberRow[]).map(toMember),
       items: items.map(toItem),
       ticks: ticks.filter((t) => visible.has(t.item_id)).map((t) => `${t.item_id}:${t.date}`),
       lists: lists.map(toList),
       notes: notes.map(toNote),
+      ...foodState(db, hid),
+      bills: me.role === 'adult' ? billsOf(db, hid) : [],
     } satisfies State);
   });
 
@@ -317,7 +301,7 @@ export function createApp({ db, baseUrl, sendMail, trustProxy = false }: Options
   });
 
   function findMember(me: MemberRow, id: number) {
-    const row = db.prepare('SELECT * FROM members WHERE id = ? AND household_id = ?').get(id, me.household_id) as MemberRow | undefined;
+    const row = db.prepare('SELECT * FROM members WHERE id = ? AND household_id = ? AND removed_at IS NULL').get(id, me.household_id) as MemberRow | undefined;
     if (!row) throw fail(404, 'That person is not in this household.');
     return row;
   }
@@ -326,7 +310,7 @@ export function createApp({ db, baseUrl, sendMail, trustProxy = false }: Options
     const me = c.get('member');
     adultsOnly(me);
     const input = await body(c, z.object({ name, role }));
-    const used = (db.prepare('SELECT color FROM members WHERE household_id = ?').all(me.household_id) as { color: string }[]).map((m) => m.color);
+    const used = (db.prepare('SELECT color FROM members WHERE household_id = ? AND removed_at IS NULL').all(me.household_id) as { color: string }[]).map((m) => m.color);
     const color = PERSON_COLORS.find((p) => !used.includes(p)) ?? PERSON_COLORS[used.length % PERSON_COLORS.length]!;
     const row = db.prepare('INSERT INTO members (household_id, name, role, color) VALUES (?, ?, ?, ?) RETURNING *').get(me.household_id, input.name, input.role, color) as MemberRow;
     return c.json(toMember(row));
@@ -340,6 +324,7 @@ export function createApp({ db, baseUrl, sendMail, trustProxy = false }: Options
     if (input.role && input.role !== target.role) {
       adultsOnly(me);
       if (target.id === me.id) throw fail(409, 'Another adult has to change this for you.');
+      if (input.role === 'child' && balancesOf(db, me.household_id).get(target.id)) throw fail(409, `Settle up with ${target.name} under Money first.`);
       // An invite sent to a child signs in without email, so it must not survive the change.
       db.prepare('DELETE FROM invites WHERE member_id = ?').run(target.id);
     }
@@ -352,12 +337,18 @@ export function createApp({ db, baseUrl, sendMail, trustProxy = false }: Options
     adultsOnly(me);
     const target = findMember(me, idParam(c));
     if (target.id === me.id) throw fail(409, 'You cannot remove yourself.');
+    if (balancesOf(db, me.household_id).get(target.id)) throw fail(409, `Settle up with ${target.name} under Money first.`);
     db.transaction(() => {
       db.prepare("DELETE FROM lists WHERE owner_id = ? AND share = 'me'").run(target.id);
       // A list the two of them shared stays with whoever is left.
       db.prepare("UPDATE lists SET share = 'me', owner_id = share_with, share_with = NULL WHERE owner_id = ? AND share = 'member'").run(target.id);
       db.prepare("UPDATE lists SET share = 'me', share_with = NULL WHERE share_with = ?").run(target.id);
-      db.prepare('DELETE FROM members WHERE id = ?').run(target.id);
+      db.prepare('UPDATE lists SET owner_id = NULL WHERE owner_id = ?').run(target.id);
+      db.prepare('UPDATE meals SET cook_id = NULL WHERE cook_id = ?').run(target.id);
+      db.prepare('DELETE FROM item_people WHERE member_id = ?').run(target.id);
+      db.prepare('DELETE FROM invites WHERE member_id = ?').run(target.id);
+      // The row stays because past expenses refer to it.
+      db.prepare('UPDATE members SET user_id = NULL, removed_at = ? WHERE id = ?').run(Date.now(), target.id);
       if (target.user_id !== null) {
         db.prepare('DELETE FROM sessions WHERE user_id = ?').run(target.user_id);
         db.prepare('DELETE FROM users WHERE id = ? AND email IS NULL').run(target.user_id);
@@ -568,6 +559,9 @@ export function createApp({ db, baseUrl, sendMail, trustProxy = false }: Options
     db.prepare('DELETE FROM notes WHERE id = ?').run(findNote(c.get('member'), idParam(c)).id);
     return c.json({ ok: true });
   });
+
+  foodRoutes({ api, db, findMember });
+  moneyRoutes({ api, db, findMember });
 
   app.route('/api', api);
   app.all('/api/*', (c) => c.json({ error: 'Not found.' }, 404));

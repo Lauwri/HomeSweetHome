@@ -60,7 +60,7 @@ const cleanTimes = <T extends { start: string | null; end: string | null }>(d: T
 function AddSheet({ preset, close }: { preset: NewItem; close: () => void }) {
   const { state, act } = useStore();
   const { today } = useNow();
-  const [kind, setKind] = useState<'chore' | 'event' | 'note'>(preset.kind ?? 'chore');
+  const [kind, setKind] = useState<NonNullable<NewItem['kind']>>(preset.kind ?? 'chore');
   const [more, setMore] = useState(false);
   const [listId, setListId] = useState(preset.listId ?? state.lists[0]?.id ?? 0);
   const [draft, setDraft] = useState<Draft>({
@@ -73,6 +73,10 @@ function AddSheet({ preset, close }: { preset: NewItem; close: () => void }) {
   const save = async (e: FormEvent) => {
     e.preventDefault();
     const { title, date, start, end } = cleanTimes(draft);
+    if (kind === 'shopping') {
+      if (await act(() => api('POST', '/shopping', { title }), `${title.trim()} is on the shopping list.`)) close();
+      return;
+    }
     const where = note ? state.lists.find((l) => l.id === listId)?.name : date ? longDay(date) : 'the backlog';
     const ok = await act(() => (note ? api('POST', '/notes', { listId, title, date, start, end }) : api('POST', '/items', { ...cleanTimes(draft), kind })), `${title.trim()} is added to ${where}.`);
     if (ok) close();
@@ -81,15 +85,15 @@ function AddSheet({ preset, close }: { preset: NewItem; close: () => void }) {
     <Sheet title="What’s on your mind?" onClose={close}>
       <form className="stack wide" onSubmit={save}>
         <input className="input headline" autoFocus required maxLength={200} aria-label="What is it?" placeholder="Water the plants" value={draft.title} onChange={(e) => set({ title: e.target.value })} />
-        <Chips<typeof kind> legend="It is a" value={kind} onChange={(k) => { setKind(k); if (k === 'note' && kind !== 'note' && !preset.start) set({ date: null, start: null, end: null }); }} options={[['chore', 'Chore'], ['event', 'Event'], ['note', 'Note']]} />
+        <Chips<typeof kind> legend="It is a" value={kind} onChange={(k) => { setKind(k); if (k === 'note' && kind !== 'note' && !preset.start) set({ date: null, start: null, end: null }); }} options={[['chore', 'Chore'], ['event', 'Event'], ['shopping', 'Shopping'], ['note', 'Note']]} />
         {note ? (
           <>
             {state.lists.length ? <Chips legend="List" options={state.lists.map((l) => [l.id, l.name])} value={listId} onChange={setListId} /> : <p>Notes live in lists. Make your first list under Notes.</p>}
             <DateField legend="Remind on" none="No day" value={draft.date} today={today} onChange={(date) => set({ date, ...(!date && { start: null, end: null }) })} />
             {draft.date && <TimeFields start={draft.start} end={draft.end} onChange={(start, end) => set({ start, end })} />}
           </>
-        ) : <ItemFields draft={draft} set={set} kind={kind} more={more} today={today} />}
-        {!note && !more && <button type="button" className="btn soft" onClick={() => setMore(true)}>More options</button>}
+        ) : kind !== 'shopping' && <ItemFields draft={draft} set={set} kind={kind} more={more} today={today} />}
+        {!note && kind !== 'shopping' && !more && <button type="button" className="btn soft" onClick={() => setMore(true)}>More options</button>}
         <button className="btn big" disabled={note && !state.lists.length}>Add</button>
       </form>
     </Sheet>

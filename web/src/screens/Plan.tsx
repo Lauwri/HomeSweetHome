@@ -38,6 +38,7 @@ function PhonePlan({ view, date, today }: { view: View; date: string; today: str
   const { state, setSheet } = useStore();
   const entries = entriesOn(state, date);
   const backlog = backlogOf(state);
+  const dinner = state.meals.find((m) => m.date === date)?.title;
   const pick = (d: string) => go(planPath(view, d), true);
   return (
     <div className="stack wide" style={{ gap: 16 }}>
@@ -52,6 +53,7 @@ function PhonePlan({ view, date, today }: { view: View; date: string; today: str
           </div>
           {view === 'day' && (
             <>
+              {dinner && <p className="small">Dinner: {dinner}</p>}
               {entries.some((e) => !e.start) && <section className="stack"><h2>Any time</h2><EntryRows entries={entries.filter((e) => !e.start)} /></section>}
               <HourGrid key={date} date={date} hourHeight={60} columns={[{ key: 'all', name: 'Everyone', entries }]} onPick={(start) => setSheet({ type: 'add', preset: { date, start } })} />
             </>
@@ -61,7 +63,7 @@ function PhonePlan({ view, date, today }: { view: View; date: string; today: str
           {view !== 'day' && (
             <>
               <section className="stack">
-                <h2>{date === today ? 'Today' : longDay(date)}</h2>
+                <div className="row between"><h2>{date === today ? 'Today' : longDay(date)}</h2>{dinner && <span className="small">Dinner: {dinner}</span>}</div>
                 {entries.length ? <DayLine date={date} entries={entries} /> : <p className="lead">Nothing planned.{backlog.length > 0 && ' Pull something in from below.'}</p>}
               </section>
               {backlog.length > 0 && (

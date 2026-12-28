@@ -2,6 +2,8 @@ import { useCallback, useEffect, useState } from 'react';
 import type { Me } from '../../shared/types.ts';
 import { api, messageOf } from './api.ts';
 import { go, usePath } from './router.ts';
+import { Food } from './screens/Food.tsx';
+import { Money } from './screens/Money.tsx';
 import { Notes } from './screens/Notes.tsx';
 import { Plan } from './screens/Plan.tsx';
 import { ChildToday, Today } from './screens/Today.tsx';
@@ -34,23 +36,25 @@ export function App() {
   );
 }
 
-const TABS: [string, IconName, string][] = [['/', 'today', 'Today'], ['/plan', 'plan', 'Plan'], ['/notes', 'notes', 'Notes']];
+const TABS: [string, IconName, string][] = [['/', 'today', 'Today'], ['/plan', 'plan', 'Plan'], ['/food', 'food', 'Food'], ['/money', 'money', 'Money'], ['/notes', 'notes', 'Notes']];
 
 function Shell({ path }: { path: string }) {
   const { state, toast, setSheet } = useStore();
-  const tab = path.startsWith('/plan') ? '/plan' : path.startsWith('/notes') ? '/notes' : '/';
+  const child = state.me.role === 'child';
+  const tabs = TABS.filter(([to]) => !(child && to === '/money'));
+  const tab = tabs.find(([to]) => to !== '/' && path.startsWith(to))?.[0] ?? '/';
   const listId = Number(path.match(/^\/notes\/(\d+)$/)?.[1]) || undefined;
   return (
     <div className="shell">
       <main className={`main${tab === '/plan' ? ' full' : ''}`} key={tab}>
-        {tab === '/plan' ? <Plan path={path} /> : tab === '/notes' ? <Notes path={path} /> : state.me.role === 'child' ? <ChildToday /> : <Today />}
+        {tab === '/plan' ? <Plan path={path} /> : tab === '/food' ? <Food path={path} /> : tab === '/money' ? <Money path={path} /> : tab === '/notes' ? <Notes path={path} /> : child ? <ChildToday /> : <Today />}
       </main>
       <div className="dock">
-        <button type="button" className="add" onClick={() => setSheet({ type: 'add', preset: { date: tab === '/' ? undefined : null, ...(tab === '/notes' && { kind: 'note', listId }) } })}>
+        <button type="button" className="add" onClick={() => setSheet({ type: 'add', preset: { date: tab === '/' ? undefined : null, ...(tab === '/notes' && { kind: 'note', listId }), ...(tab === '/food' && { kind: 'shopping' }) } })}>
           Add anything<span><Icon name="plus" weight={2.5} /></span>
         </button>
         <nav className="nav" aria-label="Main">
-          {TABS.map(([to, icon, label]) => (
+          {tabs.map(([to, icon, label]) => (
             <button key={to} type="button" aria-current={tab === to ? 'page' : undefined} onClick={() => go(to)}><Icon name={icon} size={24} />{label}</button>
           ))}
         </nav>

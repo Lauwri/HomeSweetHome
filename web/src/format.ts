@@ -17,6 +17,7 @@ export function relativeDay(date: string, today: string) {
   const gap = daysBetween(today, date);
   return gap > 1 && gap < 7 ? dayName(date) : shortDay(date);
 }
+export const inSentence = (date: string, today: string) => relativeDay(date, today).replace(/^T(oday|omorrow)$/, 't$1');
 export const timeRange = (start: string | null, end: string | null) => (start ? (end ? `${start} to ${end}` : start) : '');
 export const duration = (minutes: number) => (minutes < 60 ? `${minutes} min` : `${minutes / 60} h`);
 

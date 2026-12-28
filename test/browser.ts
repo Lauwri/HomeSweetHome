@@ -8,6 +8,7 @@ import { chromium, type BrowserContextOptions, type Page } from 'playwright-core
 import { addDays, localDate, weekday } from '../shared/calendar.ts';
 import { createApp } from '../server/app.ts';
 import { openDb } from '../server/db.ts';
+import { longDay } from '../web/src/format.ts';
 
 const PORT = 3123;
 const BASE = `http://localhost:${PORT}`;
@@ -203,11 +204,93 @@ try {
   assert.equal(await ann.locator('.line .done').count(), 0, 'ticking one day ticked another');
   step('ticking a repeating chore only counts for that day');
 
+  // --- food
+  await ann.goto(BASE);
+  await button(ann, 'Food').click();
+  await button(ann, `Pick a meal for ${longDay(today)}`).click();
+  await ann.getByRole('textbox', { name: 'Meal' }).fill('Salmon soup');
+  await ann.getByRole('dialog').getByRole('button', { name: 'Ben', exact: true }).click();
+  for (const [i, [name, amount]] of [['Potatoes', '1 kg'], ['Salmon fillet', '400 g']].entries()) {
+    await ann.getByLabel(`Ingredient ${i + 1}`).fill(name!);
+    await ann.getByLabel(`Amount ${i + 1}`).fill(amount!);
+  }
+  await shot(ann, '18-meal');
+  await button(ann, 'Save').click();
+  await button(ann, 'Add to list').click();
+  await ann.getByText('On the list').waitFor();
+  await shot(ann, '19-meals');
+  await button(kim, 'Food').click();
+  assert.equal(await button(kim, /^(Pick a meal|Change)/, false).count(), 0, 'a child can change meals');
+  await button(kim, 'Shopping, 2').click();
+  await kim.getByLabel('Add an item').fill('Ice cream');
+  await button(kim, 'Add').click();
+  await kim.getByRole('heading', { name: 'Frozen' }).waitFor();
+  await button(ann, 'Shopping, 3').click();
+  await button(ann, 'Mark Potatoes done').click();
+  await ann.locator('.done', { hasText: 'Potatoes' }).waitFor();
+  await shot(ann, '20-shopping');
+  step('planned a meal, sent it to the shopping list and shopped together');
+
+  // --- money
+  assert.equal(await button(kim, 'Money').count(), 0, 'a child sees the Money tab');
+  await kim.goto(`${BASE}/money`);
+  await kim.getByRole('heading', { name: /Kim/ }).waitFor();
+  await button(ann, 'Money').click();
+  await button(ann, 'Set a budget').click();
+  await ann.getByLabel('Euros a month for Groceries').fill('700');
+  await ann.getByLabel('Euros a month for Home').fill('900,00');
+  await button(ann, 'Save').click();
+  await ann.getByText('€1,600.00 left').waitFor();
+  await button(ann, 'Add an expense').click();
+  await ann.getByLabel('Amount in euros').fill('1,2,3');
+  await ann.getByLabel('What was it?').fill('Corner Market');
+  await button(ann, 'Save').click();
+  await ann.getByText('Write the amount as').waitFor();
+  await ann.getByLabel('Amount in euros').fill('22,75');
+  await button(ann, 'Save').click();
+  await ann.getByText('€1,577.25 left').waitFor();
+  await button(ann, 'Add a bill').click();
+  await ann.getByLabel('What is it for?').fill('Electricity');
+  await ann.getByLabel('Amount in euros').fill('84.20');
+  await button(ann, 'Every month').click();
+  await shot(ann, '21-bill');
+  await button(ann, 'Save').click();
+  await ann.getByText('Due today, every month').waitFor();
+  await button(ann, 'Today').click();
+  await ann.getByText('Bill due today').waitFor();
+  await ann.getByText('Ben cooks').waitFor();
+  await ann.getByText('Bill due today').scrollIntoViewIfNeeded();
+  await shot(ann, '22-today');
+  await button(ann, 'Money').click();
+  await button(ann, 'Mark Electricity paid').click();
+  await ann.getByText('€1,493.05 left').waitFor();
+  await shot(ann, '23-budget');
+  await button(ann, 'Split costs').click();
+  await button(ann, 'Add a split cost').click();
+  await ann.getByLabel('Amount in euros').fill('64');
+  await ann.getByLabel('What was it?').fill('Birthday gift');
+  await shot(ann, '24-split-cost');
+  await button(ann, 'Save').click();
+  await ann.getByText('You are owed €32.00').waitFor();
+  await shot(ann, '25-split');
+  await button(ben, 'Money').click();
+  await button(ben, 'Split costs').click();
+  await ben.getByText('You owe €32.00').waitFor();
+  await button(ben, 'Ben has paid Ann').click();
+  await ben.getByText('You are even').waitFor();
+  await shot(ben, '26-split-desktop');
+  await ann.getByText('You are even').waitFor();
+  await button(ben, 'Plan').click();
+  await ben.locator('.dinner', { hasText: 'Salmon soup' }).waitFor();
+  await shot(ben, '27-week-desktop');
+  step('kept a budget, paid a bill, split a cost and settled it, out of the child’s sight');
+
   // --- leaving
+  await button(ann, 'Today').click();
   await button(ann, 'Today').first().click();
   await ann.goto(BASE);
   await button(ann, 'Household and people').click();
-  await shot(ann, '18-household');
+  await shot(ann, '28-household');
   await button(ann, 'Sign out').click();
   await button(ann, 'Sign out here?').click();
   await ann.getByRole('heading', { name: 'Run your home together' }).waitFor();

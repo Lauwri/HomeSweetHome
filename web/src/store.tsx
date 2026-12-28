@@ -2,7 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import type { Item, Member, Note, NoteList, State } from '../../shared/types.ts';
 import { api, ApiError, messageOf } from './api.ts';
 
-export type NewItem = { kind?: 'chore' | 'event' | 'note'; date?: string | null; start?: string | null; people?: number[]; listId?: number };
+export type NewItem = { kind?: 'chore' | 'event' | 'shopping' | 'note'; date?: string | null; start?: string | null; people?: number[]; listId?: number };
 export type SheetName =
   | { type: 'add'; preset: NewItem } | { type: 'item'; item: Item; date: string | null } | { type: 'note'; note: Note }
   | { type: 'list'; list: NoteList | null } | { type: 'household' };
@@ -27,7 +27,7 @@ export function useStore() {
 export function StoreProvider({ onSignedOut, children }: { onSignedOut: () => void; children: ReactNode }) {
   const [state, setState] = useState<State | null>(null);
   const [error, setError] = useState('');
-  const [sheet, showSheet] = useState<SheetName | null>(null);
+  const [sheet, setSheet] = useState<SheetName | null>(null);
   const [toast, setToast] = useState('');
   const timer = useRef(0);
   const latest = useRef(0);
@@ -36,11 +36,6 @@ export function StoreProvider({ onSignedOut, children }: { onSignedOut: () => vo
     setToast(text);
     clearTimeout(timer.current);
     timer.current = window.setTimeout(() => setToast(''), 5000);
-  }, []);
-
-  const setSheet = useCallback((next: SheetName | null) => {
-    if (next) setToast(''); // An older message would cover part of the form.
-    showSheet(next);
   }, []);
 
   const refresh = useCallback(async () => {
@@ -79,7 +74,7 @@ export function StoreProvider({ onSignedOut, children }: { onSignedOut: () => vo
     }
   }, [refresh, say]);
 
-  const store = useMemo(() => state && { state, sheet, setSheet, toast, say, act }, [state, sheet, setSheet, toast, say, act]);
+  const store = useMemo(() => state && { state, sheet, setSheet, toast, say, act }, [state, sheet, toast, say, act]);
   if (!store) {
     return error
       ? <main className="welcome"><p role="alert">{error}</p><button className="btn big" onClick={() => void refresh()}>Try again</button></main>

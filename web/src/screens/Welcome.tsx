@@ -60,7 +60,7 @@ export function Account() {
       <House />
       <header className="stack">
         <h1 className="hero">{returning ? 'Welcome back' : 'Run your home together'}</h1>
-        <p className="lead">{returning ? 'Enter the email you signed up with.' : 'Chores, calendar and notes in one shared place.'}</p>
+        <p className="lead">{returning ? 'Enter the email you signed up with.' : 'Chores, calendar, meals and money in one shared place.'}</p>
       </header>
       <EmailForm key={String(returning)} withName={!returning} button={returning ? 'Email me a sign-in link' : 'Create account'} />
       <button type="button" className="btn big soft" onClick={() => setReturning(!returning)}>{returning ? 'Create a new account' : 'I already have an account'}</button>

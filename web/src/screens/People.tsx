@@ -20,7 +20,7 @@ export function PeopleEditor() {
           <button className="btn soft" style={{ minHeight: 50 }}>Add</button>
         </form>
       )}
-      {adult && <p className="small">Give each person their own invite. Children need no email, and get a simpler view.</p>}
+      {adult && <p className="small">Give each person their own invite. Children need no email, get a simpler view and never see money.</p>}
     </div>
   );
 }

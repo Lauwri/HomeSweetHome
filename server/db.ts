@@ -53,6 +53,46 @@ const MIGRATIONS = [`
     flagged INTEGER NOT NULL DEFAULT 0, urgent INTEGER NOT NULL DEFAULT 0, done_at INTEGER, created_at INTEGER NOT NULL
   );
   CREATE INDEX notes_list ON notes(list_id);
+`, `
+  ALTER TABLE members ADD COLUMN removed_at INTEGER;
+  CREATE TABLE meals (
+    id INTEGER PRIMARY KEY, household_id INTEGER NOT NULL REFERENCES households(id) ON DELETE CASCADE,
+    date TEXT NOT NULL, title TEXT NOT NULL, cook_id INTEGER REFERENCES members(id) ON DELETE SET NULL,
+    ingredients TEXT NOT NULL DEFAULT '[]', shopped INTEGER NOT NULL DEFAULT 0, UNIQUE (household_id, date)
+  );
+  CREATE TABLE shopping (
+    id INTEGER PRIMARY KEY, household_id INTEGER NOT NULL REFERENCES households(id) ON DELETE CASCADE,
+    title TEXT NOT NULL, qty TEXT NOT NULL DEFAULT '', aisle TEXT NOT NULL, done_at INTEGER
+  );
+  CREATE INDEX shopping_household ON shopping(household_id);
+  CREATE TABLE aisle_memory (
+    household_id INTEGER NOT NULL REFERENCES households(id) ON DELETE CASCADE, title TEXT NOT NULL, aisle TEXT NOT NULL,
+    PRIMARY KEY (household_id, title)
+  );
+  CREATE TABLE categories (
+    id INTEGER PRIMARY KEY, household_id INTEGER NOT NULL REFERENCES households(id) ON DELETE CASCADE,
+    name TEXT NOT NULL, cents INTEGER NOT NULL DEFAULT 0
+  );
+  INSERT INTO categories (household_id, name) SELECT h.id, c.value FROM households h, json_each('["Groceries","Home","Transport","Fun and other"]') c;
+  CREATE TABLE bills (
+    id INTEGER PRIMARY KEY, household_id INTEGER NOT NULL REFERENCES households(id) ON DELETE CASCADE,
+    title TEXT NOT NULL, cents INTEGER NOT NULL, due TEXT NOT NULL, day INTEGER NOT NULL,
+    category_id INTEGER REFERENCES categories(id) ON DELETE SET NULL, repeat INTEGER
+  );
+  CREATE TABLE expenses (
+    id INTEGER PRIMARY KEY, household_id INTEGER NOT NULL REFERENCES households(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL CHECK (kind IN ('budget', 'split')), title TEXT NOT NULL, cents INTEGER NOT NULL, date TEXT NOT NULL,
+    paid_by INTEGER NOT NULL REFERENCES members(id), category_id INTEGER REFERENCES categories(id) ON DELETE SET NULL
+  );
+  CREATE INDEX expenses_household ON expenses(household_id, kind, date);
+  CREATE TABLE expense_shares (
+    expense_id INTEGER NOT NULL REFERENCES expenses(id) ON DELETE CASCADE,
+    member_id INTEGER NOT NULL REFERENCES members(id), cents INTEGER NOT NULL, PRIMARY KEY (expense_id, member_id)
+  );
+  CREATE TABLE settlements (
+    id INTEGER PRIMARY KEY, household_id INTEGER NOT NULL REFERENCES households(id) ON DELETE CASCADE,
+    from_id INTEGER NOT NULL REFERENCES members(id), to_id INTEGER NOT NULL REFERENCES members(id), cents INTEGER NOT NULL, date TEXT NOT NULL
+  );
 `];
 
 export function openDb(path: string): DB {

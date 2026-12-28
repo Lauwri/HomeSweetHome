@@ -1,14 +1,16 @@
 # HomeSweetHome
 
-A shared home for a household: chores, a calendar, a backlog and notes.
+A shared home for a household: chores, a calendar, meals, money and notes.
 
 - **People.** Sign up with an email link, start a household and invite others. Children join with a link, need no email, and get a simpler view.
 - **Chores.** Give a chore to one person, several or everyone. Others are asked first and can say no. Chores can repeat, and can be for adults only.
 - **Calendar.** Day, week and month, with times when something has one. Dated notes show up too.
 - **Backlog.** Anything without a day waits here until someone takes it or plans it.
+- **Food.** Dinners for the week, whose ingredients go to a shared shopping list sorted by aisle.
+- **Money.** A shared monthly budget, bills to pay, and costs split between adults. Children never see it.
 - **Notes.** Lists shared with everyone, one person or nobody, with days, flags and urgency.
 
-Meals, shopping, money and receipt scanning are not built yet.
+Scanning receipts and bills is not built yet.
 
 ## Try it on your computer
 
@@ -53,4 +55,4 @@ docker compose cp app:/data/backup.db .
 | `npm run typecheck` | TypeScript |
 | `npm run test:browser` | Walks through the app in Chromium. Run `npx playwright-core install chromium` once first, or set `CHROMIUM_PATH`. Set `SCREENSHOTS=folder` to keep pictures. |
 
-`server/` is the API (Hono and SQLite), `web/` the app (React), and `shared/` the types and calendar rules both use. What each person may see and change is decided in `server/app.ts`, never only on the screen.
+`server/` is the API (Hono and SQLite), `web/` the app (React), and `shared/` the types and calendar rules both use. What each person may see and change is decided in `server/`, never only on the screen.
