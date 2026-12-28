@@ -46,7 +46,7 @@ function Shell({ path }: { path: string }) {
   const listId = Number(path.match(/^\/notes\/(\d+)$/)?.[1]) || undefined;
   return (
     <div className="shell">
-      <main className={`main${tab === '/plan' ? ' full' : ''}`} key={tab}>
+      <main className={`main${tab === '/plan' || (tab === '/' && !child) ? ' full' : ''}`} key={tab}>
         {tab === '/plan' ? <Plan path={path} /> : tab === '/food' ? <Food path={path} /> : tab === '/money' ? <Money path={path} /> : tab === '/notes' ? <Notes path={path} /> : child ? <ChildToday /> : <Today />}
       </main>
       <div className="dock">

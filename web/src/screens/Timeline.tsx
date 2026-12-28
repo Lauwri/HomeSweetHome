@@ -8,44 +8,34 @@ import { Avatars, Tick } from '../ui.tsx';
 import { useEntryActions } from './Rows.tsx';
 
 export interface Column { key: string; name: string; entries: Entry[] }
-interface Props {
-  date: string;
-  columns: Column[];
-  hourHeight: number;
-  /** Shows a plus in every free slot, while a backlog item is being placed. */
-  placing?: boolean;
-  onPick: (time: string, column: Column) => void;
-}
 
-/** Hours down the left, with a marker at the current time, and one column for each entry in `columns`. */
-export function HourGrid({ date, columns, hourHeight, placing, onPick }: Props) {
+/** Today by the hour, one column for each entry in `columns`, with a marker at the current time. */
+export function HourGrid({ columns, hourHeight, onPick }: { columns: Column[]; hourHeight: number; onPick: (time: string, column: Column) => void }) {
   const { state } = useStore();
-  const { open } = useEntryActions();
+  const { open, toggle } = useEntryActions();
   const now = useNow();
   const [early, setEarly] = useState(false);
-  const isToday = date === now.today;
   const starts = columns.flatMap((c) => c.entries).flatMap((e) => (e.start ? [Math.floor(toMinutes(e.start) / 60)] : []));
-  const from = early ? 0 : Math.max(0, Math.min(8, ...starts, ...(isToday ? [Math.floor(now.minutes / 60) - 1] : [])));
+  const from = early ? 0 : Math.max(0, Math.min(8, ...starts, Math.floor(now.minutes / 60) - 1));
   const nowTop = ((now.minutes - from * 60) / 60) * hourHeight;
-  const total = (24 - from) * hourHeight;
   const template = `var(--rail) repeat(${columns.length}, minmax(0, 1fr))`;
 
   return (
     <div className="stack">
       {from > 0 && <button type="button" className="btn soft" style={{ alignSelf: 'flex-start' }} onClick={() => setEarly(true)}>Show earlier hours</button>}
       <div className="hours">
-        <span className="rail" /><span className="elapsed" style={{ height: isToday ? nowTop : date < now.today ? total : 0 }} />
+        <span className="rail" /><span className="elapsed" style={{ height: nowTop }} />
         {Array.from({ length: 24 - from }, (_, i) => {
           const time = `${String(from + i).padStart(2, '0')}:00`;
-          const hidden = isToday && Math.abs(i * hourHeight + 14 - nowTop) < 20;
+          const hidden = Math.abs(i * hourHeight + 14 - nowTop) < 20;
           return (
             <div className="hour" key={time} style={{ height: hourHeight, gridTemplateColumns: template }}>
               <span style={{ opacity: hidden ? 0 : 1 }}>{time}</span>
-              {columns.map((c) => <button type="button" key={c.key} className={placing ? 'place' : ''} aria-label={`${placing ? 'Put it' : 'Add something'} at ${time}${columns.length > 1 ? `, ${c.name}` : ''}`} onClick={() => onPick(time, c)}>{placing && '+'}</button>)}
+              {columns.map((c) => <button type="button" key={c.key} aria-label={`Add something at ${time}${columns.length > 1 ? `, ${c.name}` : ''}`} onClick={() => onPick(time, c)} />)}
             </div>
           );
         })}
-        {isToday && <div className="now-line" role="img" aria-label={`Now ${now.label}`} style={{ top: nowTop }}><i /><b /><time>{now.label}</time></div>}
+        <div className="now-line" role="img" aria-label={`Now ${now.label}`} style={{ top: nowTop }}><i /><b /><time>{now.label}</time></div>
         {columns.map((c, col) => layOut(c.entries, from, hourHeight, Math.min(44, hourHeight)).map((b) => {
           const look = entryLook(b.entry, state);
           const share = `(100% - var(--rail) - 4px) / ${columns.length}`;
@@ -54,10 +44,13 @@ export function HourGrid({ date, columns, hourHeight, placing, onPick }: Props) 
             left: `calc(var(--rail) + 4px + ${share} * ${col + b.col / b.cols})`, background: look.className ? undefined : look.color ?? undefined, '--list': look.color,
           } as CSSProperties;
           return (
-            <button type="button" key={c.key + b.entry.key} className={`block ${look.className}`} style={style} onClick={() => open(b.entry)}>
-              <strong className={`ellipsis${b.entry.done ? ' done' : ''}`}>{b.entry.title}</strong>
-              <span className="ellipsis">{timeRange(b.entry.start, b.entry.end)}{look.className || columns.length > 1 ? `, ${look.label}` : ''}</span>
-            </button>
+            <div key={c.key + b.entry.key} className={`block ${look.className}`} style={style}>
+              <button type="button" onClick={() => open(b.entry)}>
+                <strong className={`ellipsis${b.entry.done ? ' done' : ''}`}>{b.entry.title}</strong>
+                <span className={b.height < 80 ? 'ellipsis' : undefined}>{timeRange(b.entry.start, b.entry.end)}, {look.label}</span>
+              </button>
+              {!(b.entry.type === 'item' && b.entry.item.kind === 'event') && <Tick done={b.entry.done} label={b.entry.title} onClick={() => toggle(b.entry)} />}
+            </div>
           );
         }))}
       </div>

@@ -152,21 +152,29 @@ try {
   await shot(ann, '09-notes');
   step('made a list and a note with a day and time');
 
-  // --- calendar on a phone
-  await button(ann, 'Plan').click();
-  await button(ann, 'Day').click();
+  // --- the day's timeline on Today
+  await button(ann, 'Today').click();
   const block = (page: Page, title: string) => page.locator('.block', { hasText: title });
   await block(ann, 'Order the cake').waitFor();
   await ann.locator('.now-line time').waitFor();
   const [paint, cake] = await Promise.all([block(ann, 'Paint the hallway').boundingBox(), block(ann, 'Order the cake').boundingBox()]);
   assert.ok(paint!.x + paint!.width <= cake!.x || cake!.x + cake!.width <= paint!.x, 'overlapping entries cover each other');
-  await block(ann, 'Swimming').scrollIntoViewIfNeeded();
-  await shot(ann, '10-day');
+  const untimed = await ann.locator('.item', { hasText: 'Tidy the board games' }).boundingBox();
+  assert.ok(untimed!.y + untimed!.height < paint!.y, 'the timeline is not below the items without a time');
+  assert.equal(await ann.locator('.item', { hasText: 'Paint the hallway' }).count(), 0, 'something with a time is listed twice');
+  await shot(ann, '10-today-timeline');
   await button(ann, 'Add something at 20:00').click();
   await ann.getByLabel('What is it?').fill('Call Grandma');
   await shot(ann, '11-add');
   await ann.getByRole('dialog').getByRole('button', { name: 'Add', exact: true }).click();
   await block(ann, 'Call Grandma').waitFor();
+  await block(ann, 'Call Grandma').scrollIntoViewIfNeeded();
+  await shot(ann, '10b-today-evening');
+  step('the timeline is on Today, below what has no time');
+
+  // --- calendar on a phone
+  await button(ann, 'Plan').click();
+  assert.equal(await button(ann, 'Day').count(), 0, 'the calendar still has a Day view');
   await button(ann, 'Week').click();
   await ann.getByText('Order the cake').waitFor();
   await shot(ann, '12-week');
@@ -178,17 +186,23 @@ try {
   await shot(ann, '14-backlog');
   await ann.reload();
   await ann.getByText('Clean the oven').waitFor();
-  step('day, week, month and backlog on a phone, with the note in the calendar');
+  step('week, month and backlog on a phone, with the note in the calendar');
 
   // --- calendar on a computer
   await button(ben, 'Plan').click();
   await button(ben, /^Clean the oven/, false).click();
   await shot(ben, '15-week-desktop');
-  await button(ben, 'Day').click();
-  await ben.locator('.hours').waitFor();
-  await button(ben, 'Put it at 16:00, Ben').click();
+  await ben.getByRole('region', { name: longDay(today) }).getByRole('button', { name: 'Put it here' }).click();
+  await ben.locator('.pill', { hasText: 'Clean the oven' }).click();
+  await ben.getByRole('dialog').getByRole('button', { name: 'Me', exact: true }).click();
+  await ben.getByLabel('Starts').fill('16:00');
+  await button(ben, 'Save').click();
+  await ben.getByRole('navigation').getByRole('button', { name: 'Today' }).click();
   await block(ben, 'Clean the oven').waitFor();
-  await shot(ben, '16-day-desktop');
+  await button(ben, 'Mark Clean the oven done').click();
+  await ben.locator('.block .done', { hasText: 'Clean the oven' }).waitFor();
+  await shot(ben, '16-today-desktop');
+  await button(ben, 'Plan').click();
   await button(ben, 'Month').click();
   await ben.locator('.big-month').getByText('Clean the oven').waitFor();
   await shot(ben, '17-month-desktop');

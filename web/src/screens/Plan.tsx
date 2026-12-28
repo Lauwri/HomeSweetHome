@@ -9,25 +9,23 @@ import { go } from '../router.ts';
 import { useStore } from '../store.tsx';
 import { Avatars, IconButton, Segments } from '../ui.tsx';
 import { Planner } from './Planner.tsx';
-import { EntryRows } from './Rows.tsx';
-import { DayLine, HourGrid } from './Timeline.tsx';
+import { DayLine } from './Timeline.tsx';
 
-export type View = 'day' | 'week' | 'month' | 'backlog';
+export type View = 'week' | 'month' | 'backlog';
 export const backlogOf = (state: State) => state.items.filter((i) => !i.date && !i.done);
 export const planPath = (view: View, date: string) => `/plan/${view}/${date}`;
 
 export function periodLabel(view: View, date: string) {
-  if (view === 'day') return longDay(date);
   if (view === 'month') return monthName(date);
   const monday = weekStart(date);
   return `${dayAndMonth(monday)} to ${dayAndMonth(addDays(monday, 6))}`;
 }
-export const step = (view: View, date: string, n: number) => (view === 'month' ? addMonths(date, n) : addDays(date, view === 'day' ? n : 7 * n));
+export const step = (view: View, date: string, n: number) => (view === 'month' ? addMonths(date, n) : addDays(date, 7 * n));
 
 export function Plan({ path }: { path: string }) {
   const { today } = useNow();
   const wide = useWide();
-  const [, viewPart, datePart] = path.match(/^\/plan\/(day|week|month|backlog)\/(\d{4}-\d{2}-\d{2})$/) ?? [];
+  const [, viewPart, datePart] = path.match(/^\/plan\/(week|month|backlog)\/(\d{4}-\d{2}-\d{2})$/) ?? [];
   const view = (viewPart ?? 'week') as View;
   const date = datePart && !Number.isNaN(Date.parse(datePart)) ? datePart : today;
   // On a wide screen the backlog is always beside the calendar.
@@ -35,7 +33,7 @@ export function Plan({ path }: { path: string }) {
 }
 
 function PhonePlan({ view, date, today }: { view: View; date: string; today: string }) {
-  const { state, setSheet } = useStore();
+  const { state } = useStore();
   const entries = entriesOn(state, date);
   const backlog = backlogOf(state);
   const dinner = state.meals.find((m) => m.date === date)?.title;
@@ -43,7 +41,7 @@ function PhonePlan({ view, date, today }: { view: View; date: string; today: str
   return (
     <div className="stack wide" style={{ gap: 16 }}>
       <header className="row between"><h1>Plan</h1>{date !== today && view !== 'backlog' && <button type="button" className="btn soft" onClick={() => pick(today)}>Today</button>}</header>
-      <Segments label="View" value={view} onChange={(v) => go(planPath(v, date), true)} options={[['day', 'Day'], ['week', 'Week'], ['month', 'Month'], ['backlog', 'Backlog']]} />
+      <Segments label="View" value={view} onChange={(v) => go(planPath(v, date), true)} options={[['week', 'Week'], ['month', 'Month'], ['backlog', 'Backlog']]} />
       {view === 'backlog' ? <Backlog items={backlog} today={today} /> : (
         <>
           <div className="row between">
@@ -51,28 +49,17 @@ function PhonePlan({ view, date, today }: { view: View; date: string; today: str
             <h2>{periodLabel(view, date)}</h2>
             <IconButton icon="right" label={`Next ${view}`} onClick={() => pick(step(view, date, 1))} />
           </div>
-          {view === 'day' && (
-            <>
-              {dinner && <p className="small">Dinner: {dinner}</p>}
-              {entries.some((e) => !e.start) && <section className="stack"><h2>Any time</h2><EntryRows entries={entries.filter((e) => !e.start)} /></section>}
-              <HourGrid key={date} date={date} hourHeight={60} columns={[{ key: 'all', name: 'Everyone', entries }]} onPick={(start) => setSheet({ type: 'add', preset: { date, start } })} />
-            </>
-          )}
           {view === 'week' && <DayButtons className="strip" days={Array.from({ length: 7 }, (_, i) => addDays(weekStart(date), i))} date={date} today={today} onPick={pick} />}
           {view === 'month' && <DayButtons className="month" days={monthGrid(date)} date={date} today={today} onPick={pick} />}
-          {view !== 'day' && (
-            <>
-              <section className="stack">
-                <div className="row between"><h2>{date === today ? 'Today' : longDay(date)}</h2>{dinner && <span className="small">Dinner: {dinner}</span>}</div>
-                {entries.length ? <DayLine date={date} entries={entries} /> : <p className="lead">Nothing planned.{backlog.length > 0 && ' Pull something in from below.'}</p>}
-              </section>
-              {backlog.length > 0 && (
-                <section className="stack">
-                  <div className="row between"><h2>Waiting for a day</h2><span className="small">{backlog.length} in backlog</span></div>
-                  {backlog.slice(0, 3).map((i) => <Waiting key={i.id} item={i} date={date} today={today} />)}
-                </section>
-              )}
-            </>
+          <section className="stack">
+            <div className="row between"><h2>{date === today ? 'Today' : longDay(date)}</h2>{dinner && <span className="small">Dinner: {dinner}</span>}</div>
+            {entries.length ? <DayLine date={date} entries={entries} /> : <p className="lead">Nothing planned.{backlog.length > 0 && ' Pull something in from below.'}</p>}
+          </section>
+          {backlog.length > 0 && (
+            <section className="stack">
+              <div className="row between"><h2>Waiting for a day</h2><span className="small">{backlog.length} in backlog</span></div>
+              {backlog.slice(0, 3).map((i) => <Waiting key={i.id} item={i} date={date} today={today} />)}
+            </section>
           )}
         </>
       )}

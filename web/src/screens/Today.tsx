@@ -3,12 +3,13 @@ import { euros } from '../../../shared/money.ts';
 import type { State } from '../../../shared/types.ts';
 import { api } from '../api.ts';
 import { inSentence, longDay } from '../format.ts';
-import { useNow } from '../hooks.ts';
-import { asksMe, isMine, isOpen } from '../model.ts';
+import { useNow, useWide } from '../hooks.ts';
+import { asksMe, involved, isMine, isOpen } from '../model.ts';
 import { go } from '../router.ts';
 import { nameOf, useStore } from '../store.tsx';
 import { IconButton, Tick } from '../ui.tsx';
 import { AskCard, EntryRows, useEntryActions } from './Rows.tsx';
+import { HourGrid, type Column } from './Timeline.tsx';
 
 /** Chores whose day has passed without being done. Repeating ones are left alone, since the next one is on its way. */
 function lateChores(state: State, today: string): Entry[] {
@@ -51,18 +52,51 @@ function Cards({ today }: { today: string }) {
 
 const isToDo = (e: Entry) => !e.done && !(e.type === 'item' && e.item.kind === 'event');
 
+const anyTime = (entries: Entry[]) => entries.filter((e) => !e.start);
+
+/** The day's timeline for the whole household: one column on a phone, and one for each person on a wide screen. */
+function ByTheHour({ today }: { today: string }) {
+  const { state, setSheet } = useStore();
+  const wide = useWide();
+  const entries = entriesOn(state, today).filter((e) => e.start);
+  const notes = entries.filter((e) => e.type === 'note');
+  const columns: (Column & { color?: string; people?: number[] })[] = !wide ? [{ key: 'all', name: 'Everyone', entries }] : [
+    ...state.members.map((m) => ({
+      key: `m${m.id}`, name: m.name, color: m.color, people: [m.id], entries: entries.filter((e) => e.type === 'item' && (e.item.everyone || involved(e.item).includes(m.id))),
+    })),
+    { key: 'open', name: 'Nobody yet', people: [], entries: entries.filter((e) => e.type === 'item' && isOpen(e.item)) },
+    ...(notes.length ? [{ key: 'notes', name: 'Notes', entries: notes }] : []),
+  ];
+  return (
+    <section className="stack timeline">
+      <h2>By the hour</h2>
+      <div className="by-hour">
+        <div className="stack" style={{ minWidth: wide ? 62 + columns.length * 130 : undefined }}>
+          {wide && (
+            <div style={{ display: 'grid', gridTemplateColumns: `62px repeat(${columns.length}, minmax(0, 1fr))` }}>
+              <span />{columns.map((c) => <div className="row" style={{ gap: 8, fontWeight: 650, padding: '0 4px' }} key={c.key}>{c.color ? <span className="dot" style={{ background: c.color }} /> : c.key === 'open' ? <span className="dot open" /> : null}{c.name}</div>)}
+            </div>
+          )}
+          <HourGrid columns={columns} hourHeight={wide ? 44 : 60} onPick={(start, column) => setSheet({ type: 'add', preset: { date: today, start, people: columns.find((c) => c.key === column.key)?.people } })} />
+        </div>
+      </div>
+    </section>
+  );
+}
+
 export function Today() {
   const { state, today, mine, others, late, asks } = useDay();
   const left = mine.filter(isToDo).length + late.length;
   return (
-    <div className="stack wide">
+    <div className="stack wide today-page">
       <Header today={today} title={left ? `${left} ${left === 1 ? 'thing' : 'things'} to do` : `All clear, ${state.me.name}`} />
       {asks.map((i) => <AskCard key={i.id} item={i} today={today} />)}
-      {late.length > 0 && <section className="stack"><h2>Left from before</h2><EntryRows entries={late} late /></section>}
-      {mine.length > 0 && <section className="stack"><h2>Yours</h2><EntryRows entries={mine} /></section>}
-      {others.length > 0 && <section className="stack"><h2>Everyone else</h2><EntryRows entries={others} /></section>}
       <Cards today={today} />
-      {!mine.length && !others.length && !late.length && <p className="lead">Nothing is planned for today. Use “Add anything” to add a chore, an event or a note.</p>}
+      {late.length > 0 && <section className="stack"><h2>Left from before</h2><EntryRows entries={late} late /></section>}
+      {anyTime(mine).length > 0 && <section className="stack"><h2>Yours, any time</h2><EntryRows entries={anyTime(mine)} /></section>}
+      {anyTime(others).length > 0 && <section className="stack"><h2>Everyone else, any time</h2><EntryRows entries={anyTime(others)} /></section>}
+      {!mine.length && !others.length && !late.length && <p className="lead">Nothing is planned for today. Use “Add anything”, or tap an hour below.</p>}
+      <ByTheHour today={today} />
     </div>
   );
 }
