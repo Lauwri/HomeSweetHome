@@ -1,0 +1,9 @@
+{
+  "name": "HomeSweetHome",
+  "short_name": "Home",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#E9EFEC",
+  "theme_color": "#E9EFEC",
+  "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml" }]
+}

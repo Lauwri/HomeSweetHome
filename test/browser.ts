@@ -1,0 +1,222 @@
+/** Walks through the built app in a real browser, as a household would. Run with `npm run test:browser`. */
+import assert from 'node:assert/strict';
+import { mkdirSync, readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { serve } from '@hono/node-server';
+import { serveStatic } from '@hono/node-server/serve-static';
+import { chromium, type BrowserContextOptions, type Page } from 'playwright-core';
+import { addDays, localDate, weekday } from '../shared/calendar.ts';
+import { createApp } from '../server/app.ts';
+import { openDb } from '../server/db.ts';
+
+const PORT = 3123;
+const BASE = `http://localhost:${PORT}`;
+const SHOTS = process.env.SCREENSHOTS;
+if (SHOTS) mkdirSync(SHOTS, { recursive: true });
+
+let lastMail = '';
+const app = createApp({ db: openDb(':memory:'), baseUrl: BASE, sendMail: async (_to, _subject, text) => { lastMail = text; } });
+app.use('*', serveStatic({ root: './dist' }));
+app.get('*', (c) => c.html(readFileSync(resolve('dist/index.html'), 'utf8')));
+const server = serve({ fetch: app.fetch, port: PORT });
+const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH, channel: process.env.CHROMIUM_PATH ? undefined : 'chromium' });
+
+const phone: BrowserContextOptions = { viewport: { width: 390, height: 844 }, locale: 'en-GB' };
+const problems: string[] = [];
+async function open(options: BrowserContextOptions = phone) {
+  const context = await browser.newContext(options);
+  const page = await context.newPage();
+  page.setDefaultTimeout(5000);
+  page.on('pageerror', (e) => problems.push(e.message));
+  page.on('console', (m) => { if (m.type() === 'error') problems.push(m.text()); });
+  return page;
+}
+const shot = async (page: Page, name: string) => {
+  const overflow = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+  assert.ok(overflow <= 0, `${name} is ${overflow}px too wide`);
+  if (SHOTS) await page.screenshot({ path: `${SHOTS}/${name}.png` });
+};
+const button = (page: Page, name: string | RegExp, exact = true) => page.getByRole('button', { name, exact });
+const mailedLink = () => lastMail.match(/http\S+/)![0];
+const step = (name: string) => console.log(`✓ ${name}`);
+const today = localDate();
+
+try {
+  // --- signing up
+  const ann = await open();
+  await ann.goto(BASE);
+  await shot(ann, '01-signup');
+  await ann.getByLabel('Your name').fill('Ann');
+  await ann.getByLabel('Email').fill('ann@example.com');
+  await button(ann, 'Create account').click();
+  await ann.getByText('Check your email').waitFor();
+  await ann.goto(mailedLink());
+  await button(ann, 'Sign in').click();
+  await ann.getByLabel('Household name').fill('Our home');
+  await shot(ann, '02-household');
+  await button(ann, 'Start household').click();
+  step('signed up and started a household');
+
+  // --- people
+  for (const name of ['Ben', 'Kim']) {
+    await ann.getByLabel('Add a person').fill(name);
+    await button(ann, 'Add').click();
+    await ann.getByText(name, { exact: true }).waitFor();
+  }
+  await button(ann, 'Edit').nth(1).click();
+  await button(ann, 'Child').click();
+  await ann.getByText('Child, not joined yet').waitFor();
+  await button(ann, 'Edit').nth(1).click();
+  const links: string[] = [];
+  for (const i of [0, 1]) {
+    await button(ann, 'Invite').nth(i).click();
+    const field = ann.getByLabel('Works once, for 7 days').nth(i);
+    await field.waitFor();
+    links.push(await field.inputValue());
+  }
+  await shot(ann, '03-people');
+  const ben = await open({ ...phone, viewport: { width: 1440, height: 900 } });
+  await ben.goto(links[0]!);
+  await ben.getByLabel('Email').fill('ben@example.com');
+  await button(ben, 'Join with email').click();
+  await ben.getByText('Check your email').waitFor();
+  await ben.goto(mailedLink());
+  await button(ben, 'Sign in').click();
+  await ben.getByRole('heading', { name: 'All clear, Ben' }).waitFor();
+  const kim = await open();
+  await kim.goto(links[1]!);
+  await button(kim, 'Join').click();
+  await kim.getByRole('heading', { name: 'All done, Kim!' }).waitFor();
+  await button(ann, 'Open the app').click();
+  step('invited an adult by email and a child by link');
+
+  // --- adding things
+  const add = async (page: Page, title: string, taps: string[] = [], times?: [string, string?]) => {
+    await button(page, 'Add anything').click();
+    await page.getByLabel('What is it?').fill(title);
+    for (const tap of taps) await page.getByRole('dialog').getByRole('button', { name: tap, exact: true }).click();
+    if (times) { await page.getByLabel('Starts').fill(times[0]); if (times[1]) await page.getByLabel('Ends').fill(times[1]); }
+    await page.getByRole('dialog').getByRole('button', { name: 'Add', exact: true }).click();
+    await page.getByRole('dialog').waitFor({ state: 'detached' });
+  };
+  await add(ann, 'Empty the dishwasher', ['Me', 'More options', 'Every day', '10 min'], ['18:00']);
+  await add(ann, 'Paint the hallway', ['Me', 'Ben', 'Kim'], ['10:00', '12:00']);
+  await add(ann, 'Swimming', ['Event', 'Kim'], ['11:00', '12:00']);
+  await add(ann, 'Clean the oven', ['Someday', 'More options', '45 min', 'Adults only']);
+  await add(ann, 'Tidy the board games', ['Someday']);
+  await shot(ann, '04-today');
+  step('added chores and events');
+
+  // --- asking, live on the other screens
+  await ben.getByText('Ann asks you:').waitFor();
+  await shot(ben, '05-ask-desktop');
+  await button(ben, 'I’ll do it').click();
+  await kim.getByText('Ann asks you:').waitFor();
+  await button(kim, 'Can’t this time').click();
+  await ann.getByText('Ann and Ben, Kim can’t', { exact: false }).first().waitFor();
+  step('asked two people: one took it, one declined, and it showed at once');
+
+  // --- the child's view
+  await kim.getByText('Tidy the board games').waitFor();
+  assert.equal(await kim.getByText('Clean the oven').count(), 0, 'a child sees an adults-only job');
+  await button(kim, 'I’ll take it').click();
+  await button(kim, 'Mark Tidy the board games done').click();
+  await kim.locator('.done', { hasText: 'Tidy the board games' }).waitFor();
+  await shot(kim, '06-child');
+  step('the child sees only their own view and finished a job');
+
+  // --- notes
+  await button(ann, 'Notes').click();
+  await button(ann, 'New list').click();
+  await ann.getByLabel('Name', { exact: true }).fill('Birthday party');
+  await button(ann, 'star').click();
+  await button(ann, 'Amber').click();
+  await button(ann, 'Create list').click();
+  await ann.getByRole('heading', { name: 'Birthday party' }).waitFor();
+  for (const note of ['Order the cake', 'Make a playlist']) {
+    await ann.getByLabel('Add to this list').fill(note);
+    await button(ann, 'Add').click();
+    await ann.getByText(note).waitFor();
+  }
+  await ann.getByText('Order the cake').click();
+  await ann.getByRole('dialog').getByRole('button', { name: 'Today', exact: true }).click();
+  await ann.getByLabel('Starts').fill('10:30');
+  await button(ann, 'Urgent').click();
+  await shot(ann, '07-note');
+  await button(ann, 'Save').click();
+  await ann.getByText('Today, 10:30, urgent').waitFor();
+  await shot(ann, '08-list');
+  await button(ann, 'Back to all lists').click();
+  await ann.getByText('Shared with everyone').first().waitFor();
+  await shot(ann, '09-notes');
+  step('made a list and a note with a day and time');
+
+  // --- calendar on a phone
+  await button(ann, 'Plan').click();
+  await button(ann, 'Day').click();
+  const block = (page: Page, title: string) => page.locator('.block', { hasText: title });
+  await block(ann, 'Order the cake').waitFor();
+  await ann.locator('.now-line time').waitFor();
+  const [paint, cake] = await Promise.all([block(ann, 'Paint the hallway').boundingBox(), block(ann, 'Order the cake').boundingBox()]);
+  assert.ok(paint!.x + paint!.width <= cake!.x || cake!.x + cake!.width <= paint!.x, 'overlapping entries cover each other');
+  await block(ann, 'Swimming').scrollIntoViewIfNeeded();
+  await shot(ann, '10-day');
+  await button(ann, 'Add something at 20:00').click();
+  await ann.getByLabel('What is it?').fill('Call Grandma');
+  await shot(ann, '11-add');
+  await ann.getByRole('dialog').getByRole('button', { name: 'Add', exact: true }).click();
+  await block(ann, 'Call Grandma').waitFor();
+  await button(ann, 'Week').click();
+  await ann.getByText('Order the cake').waitFor();
+  await shot(ann, '12-week');
+  await button(ann, 'Add to Today').waitFor();
+  await button(ann, 'Month').click();
+  await shot(ann, '13-month');
+  await button(ann, 'Backlog').click();
+  await ann.getByRole('heading', { name: 'Plan' }).waitFor();
+  await shot(ann, '14-backlog');
+  await ann.reload();
+  await ann.getByText('Clean the oven').waitFor();
+  step('day, week, month and backlog on a phone, with the note in the calendar');
+
+  // --- calendar on a computer
+  await button(ben, 'Plan').click();
+  await button(ben, /^Clean the oven/, false).click();
+  await shot(ben, '15-week-desktop');
+  await button(ben, 'Day').click();
+  await ben.locator('.hours').waitFor();
+  await button(ben, 'Put it at 16:00, Ben').click();
+  await block(ben, 'Clean the oven').waitFor();
+  await shot(ben, '16-day-desktop');
+  await button(ben, 'Month').click();
+  await ben.locator('.big-month').getByText('Clean the oven').waitFor();
+  await shot(ben, '17-month-desktop');
+  step('planned something from the backlog on a computer');
+
+  // --- repeats are ticked a day at a time
+  await button(ann, 'Today').click();
+  await button(ann, 'Mark Empty the dishwasher done').click();
+  await ann.locator('.done', { hasText: 'Empty the dishwasher' }).waitFor();
+  await button(ann, 'Plan').click();
+  await ann.goto(`${BASE}/plan/week/${addDays(today, weekday(today) === 6 ? -6 : 1)}`);
+  await ann.getByRole('heading', { name: 'Plan' }).waitFor();
+  assert.equal(await ann.locator('.line .done').count(), 0, 'ticking one day ticked another');
+  step('ticking a repeating chore only counts for that day');
+
+  // --- leaving
+  await button(ann, 'Today').first().click();
+  await ann.goto(BASE);
+  await button(ann, 'Household and people').click();
+  await shot(ann, '18-household');
+  await button(ann, 'Sign out').click();
+  await button(ann, 'Sign out here?').click();
+  await ann.getByRole('heading', { name: 'Run your home together' }).waitFor();
+  step('signed out');
+
+  assert.deepEqual(problems, [], 'the browser reported errors');
+  console.log('\nEverything works.');
+} finally {
+  await browser.close();
+  server.close();
+}
+process.exit(0);

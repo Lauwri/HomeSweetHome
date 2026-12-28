@@ -1,0 +1,82 @@
+import { addDays, entriesOn, type Entry } from '../../../shared/calendar.ts';
+import type { State } from '../../../shared/types.ts';
+import { api } from '../api.ts';
+import { longDay } from '../format.ts';
+import { useNow } from '../hooks.ts';
+import { asksMe, isMine, isOpen } from '../model.ts';
+import { useStore } from '../store.tsx';
+import { IconButton, Tick } from '../ui.tsx';
+import { AskCard, EntryRows, useEntryActions } from './Rows.tsx';
+
+/** Chores whose day has passed without being done. Repeating ones are left alone, since the next one is on its way. */
+function lateChores(state: State, today: string): Entry[] {
+  return state.items
+    .filter((i) => i.kind === 'chore' && !i.done && !i.repeat && i.date && i.date < today && (isMine(i, state.me) || isOpen(i)))
+    .map((item) => ({ type: 'item', key: `i${item.id}`, date: item.date!, title: item.title, start: item.start, end: item.end, done: false, item }));
+}
+
+function useDay() {
+  const { state } = useStore();
+  const { today } = useNow();
+  const entries = entriesOn(state, today);
+  const mine = entries.filter((e) => (e.type === 'note' ? true : isMine(e.item, state.me)));
+  return { state, today, mine, others: entries.filter((e) => !mine.includes(e)), late: lateChores(state, today), asks: state.items.filter((i) => asksMe(i, state.me) && !i.done) };
+}
+
+function Header({ title, today }: { title: string; today: string }) {
+  const { setSheet } = useStore();
+  return (
+    <header className="row between">
+      <div><p className="small">{longDay(today)}</p><h1>{title}</h1></div>
+      <IconButton icon="people" label="Household and people" onClick={() => setSheet({ type: 'household' })} />
+    </header>
+  );
+}
+
+const isToDo = (e: Entry) => !e.done && !(e.type === 'item' && e.item.kind === 'event');
+
+export function Today() {
+  const { state, today, mine, others, late, asks } = useDay();
+  const left = mine.filter(isToDo).length + late.length;
+  return (
+    <div className="stack wide">
+      <Header today={today} title={left ? `${left} ${left === 1 ? 'thing' : 'things'} to do` : `All clear, ${state.me.name}`} />
+      {asks.map((i) => <AskCard key={i.id} item={i} today={today} />)}
+      {late.length > 0 && <section className="stack"><h2>Left from before</h2><EntryRows entries={late} late /></section>}
+      {mine.length > 0 && <section className="stack"><h2>Yours</h2><EntryRows entries={mine} /></section>}
+      {others.length > 0 && <section className="stack"><h2>Everyone else</h2><EntryRows entries={others} /></section>}
+      {!mine.length && !others.length && !late.length && <p className="lead">Nothing is planned for today. Use “Add anything” to add a chore, an event or a note.</p>}
+    </div>
+  );
+}
+
+export function ChildToday() {
+  const { state, today, mine, late, asks } = useDay();
+  const { act } = useStore();
+  const { toggle, open } = useEntryActions();
+  const jobs = [...late.filter((e) => e.type === 'item' && !isOpen(e.item)), ...mine];
+  const left = jobs.filter(isToDo).length;
+  const tomorrow = entriesOn(state, addDays(today, 1)).filter((e) => e.type === 'item' && isMine(e.item, state.me));
+  const help = state.items.filter((i) => i.kind === 'chore' && isOpen(i) && !i.done && !i.repeat && (!i.date || i.date <= addDays(today, 6)) && !i.people.some((p) => p.id === state.me.id)).slice(0, 4);
+  return (
+    <div className="stack wide">
+      <Header today={today} title={left ? `Hi ${state.me.name}, ${left} to do` : `All done, ${state.me.name}!`} />
+      {asks.map((i) => <AskCard key={i.id} item={i} today={today} />)}
+      {jobs.length > 0 && (
+        <section className="stack"><h2>Today</h2>
+          {jobs.map((e) => (
+            <article className="card row" style={{ padding: '10px 16px 10px 8px', minHeight: 80 }} key={e.key}>
+              {e.type === 'item' && e.item.kind === 'event' ? <time style={{ width: 60, textAlign: 'center', fontWeight: 600 }}>{e.start ?? 'Today'}</time> : <Tick large done={e.done} label={e.title} onClick={() => toggle(e)} />}
+              <button type="button" className="grow" onClick={() => open(e)}><span className={e.done ? 'done' : ''} style={{ fontSize: 20, fontWeight: 600 }}>{e.title}</span>{e.start && !(e.type === 'item' && e.item.kind === 'event') && <><br />{e.start}</>}</button>
+            </article>
+          ))}
+        </section>
+      )}
+      {tomorrow.length > 0 && <section className="stack"><h2>Tomorrow</h2><ul className="card" style={{ padding: '6px 16px' }}>{tomorrow.map((e) => <li key={e.key} className="row" style={{ minHeight: 48 }}><time style={{ width: 52 }}>{e.start}</time><strong>{e.title}</strong></li>)}</ul></section>}
+      {help.length > 0 && <section className="stack"><h2>Want to help?</h2>{help.map((i) => (
+        <div className="waiting row" key={i.id}><span className="grow" style={{ fontSize: 17, fontWeight: 550 }}>{i.title}</span>
+          <button type="button" className="btn" onClick={() => void act(() => api('PATCH', `/items/${i.id}`, { people: [state.me.id], date: i.date && i.date >= today ? i.date : today }), `${i.title} is yours. Thank you!`)}>I’ll take it</button></div>
+      ))}</section>}
+    </div>
+  );
+}

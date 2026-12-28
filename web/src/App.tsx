@@ -1,0 +1,62 @@
+import { useCallback, useEffect, useState } from 'react';
+import type { Me } from '../../shared/types.ts';
+import { api, messageOf } from './api.ts';
+import { go, usePath } from './router.ts';
+import { Notes } from './screens/Notes.tsx';
+import { Plan } from './screens/Plan.tsx';
+import { ChildToday, Today } from './screens/Today.tsx';
+import { Account, Join, PeopleStep, Setup, SignInLink } from './screens/Welcome.tsx';
+import { Sheets } from './sheets.tsx';
+import { StoreProvider, useStore } from './store.tsx';
+import { Icon, type IconName } from './ui.tsx';
+
+export function App() {
+  const path = usePath();
+  const [me, setMe] = useState<Me | null>();
+  const [error, setError] = useState('');
+
+  const load = useCallback(async () => {
+    try { setMe(await api<Me | null>('GET', '/me')); setError(''); } catch (err) { setError(messageOf(err)); }
+  }, []);
+  useEffect(() => { void load(); }, [load]);
+  const enter = useCallback(async (to = '/') => { await load(); go(to, true); }, [load]);
+  const signedOut = useCallback(() => { setMe(null); go('/', true); }, []);
+
+  if (me === undefined) return error ? <main className="welcome"><p role="alert">{error}</p><button className="btn big" onClick={() => void load()}>Try again</button></main> : null;
+  if (path === '/signin') return <SignInLink onDone={enter} />;
+  if (path === '/join') return <Join me={me} onDone={enter} />;
+  if (!me) return <Account />;
+  if (!me.member) return <Setup name={me.user.name} onDone={enter} onSignedOut={signedOut} />;
+  return (
+    <StoreProvider onSignedOut={signedOut}>
+      {path === '/people' ? <PeopleStep /> : <Shell path={path} />}
+    </StoreProvider>
+  );
+}
+
+const TABS: [string, IconName, string][] = [['/', 'today', 'Today'], ['/plan', 'plan', 'Plan'], ['/notes', 'notes', 'Notes']];
+
+function Shell({ path }: { path: string }) {
+  const { state, toast, setSheet } = useStore();
+  const tab = path.startsWith('/plan') ? '/plan' : path.startsWith('/notes') ? '/notes' : '/';
+  const listId = Number(path.match(/^\/notes\/(\d+)$/)?.[1]) || undefined;
+  return (
+    <div className="shell">
+      <main className={`main${tab === '/plan' ? ' full' : ''}`} key={tab}>
+        {tab === '/plan' ? <Plan path={path} /> : tab === '/notes' ? <Notes path={path} /> : state.me.role === 'child' ? <ChildToday /> : <Today />}
+      </main>
+      <div className="dock">
+        <button type="button" className="add" onClick={() => setSheet({ type: 'add', preset: { date: tab === '/' ? undefined : null, ...(tab === '/notes' && { kind: 'note', listId }) } })}>
+          Add anything<span><Icon name="plus" weight={2.5} /></span>
+        </button>
+        <nav className="nav" aria-label="Main">
+          {TABS.map(([to, icon, label]) => (
+            <button key={to} type="button" aria-current={tab === to ? 'page' : undefined} onClick={() => go(to)}><Icon name={icon} size={24} />{label}</button>
+          ))}
+        </nav>
+      </div>
+      <p className="toast" role="status">{toast}</p>
+      <Sheets />
+    </div>
+  );
+}
