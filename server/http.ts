@@ -2,11 +2,12 @@ import type { Context, Hono } from 'hono';
 import { HTTPException } from 'hono/http-exception';
 import { z } from 'zod';
 import type { DB } from './db.ts';
+import type { Undo } from './undo.ts';
 
 export interface MemberRow { id: number; household_id: number; user_id: number | null; name: string; role: 'adult' | 'child'; color: string }
 export interface UserRow { id: number; email: string | null; name: string }
 export type Env = { Variables: { user: UserRow; member: MemberRow } };
-export interface Section { api: Hono<Env>; db: DB; findMember: (me: MemberRow, id: number) => MemberRow }
+export interface Section { api: Hono<Env>; db: DB; undo: Undo; findMember: (me: MemberRow, id: number) => MemberRow }
 
 export const fail = (status: 400 | 401 | 403 | 404 | 409 | 429, message: string) => new HTTPException(status, { message });
 

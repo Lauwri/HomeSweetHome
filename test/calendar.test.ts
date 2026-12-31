@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { addMonths, entriesOn, layOut, monthGrid, occursOn, weekStart, type Entry } from '../shared/calendar.ts';
+import { addMonths, entriesOn, layOut, lengthOf, monthGrid, occursOn, weekStart, type Entry } from '../shared/calendar.ts';
 import type { Item, Note } from '../shared/types.ts';
 
 const item = (over: Partial<Item>): Item => ({
   id: 1, kind: 'chore', title: 'x', people: [], everyone: false, date: '2026-12-28', start: null, end: null,
-  minutes: null, repeat: null, adultsOnly: false, createdBy: null, done: false, ...over,
+  repeat: null, adultsOnly: false, createdBy: null, done: false, ...over,
 });
 
 describe('dates', () => {
@@ -38,10 +38,10 @@ describe('repeats', () => {
 });
 
 describe('a day', () => {
-  it('puts dated notes among the chores, in time order, and ticks repeats per day', () => {
+  it('puts dated notes among the chores, in time order after what has no time, and ticks repeats per day', () => {
     const note: Note = { id: 5, listId: 1, title: 'Call', body: '', date: '2026-12-29', start: '08:00', end: null, flagged: false, urgent: false, done: false };
     const state = { items: [item({ id: 1, repeat: 'daily', start: '09:00' }), item({ id: 2, date: '2026-12-29' })], notes: [note], ticks: ['1:2026-12-28'] };
-    expect(entriesOn(state, '2026-12-29').map((e) => [e.key, e.done])).toEqual([['n5', false], ['i1', false], ['i2', false]]);
+    expect(entriesOn(state, '2026-12-29').map((e) => [e.key, e.done])).toEqual([['i2', false], ['n5', false], ['i1', false]]);
     expect(entriesOn(state, '2026-12-28')[0]!.done).toBe(true);
   });
 
@@ -49,6 +49,15 @@ describe('a day', () => {
   it('places overlapping entries side by side and gives later ones the full width', () => {
     const blocks = layOut([entry('17:00', '18:00', 1), entry('17:15', '18:15', 2), entry('19:00', '20:00', 3)], 8, 60, 44);
     expect(blocks.map((b) => [b.top, b.height, b.col, b.cols])).toEqual([[540, 60, 0, 2], [555, 60, 1, 2], [660, 60, 0, 1]]);
+  });
+  it('leaves out what is over, and cuts off what began before the first hour', () => {
+    const blocks = layOut([entry('09:00', '10:00', 1), entry('12:00', '15:00', 2)], 13, 60, 44);
+    expect(blocks.map((b) => [b.entry.key, b.top, b.height])).toEqual([['i2', 0, 120]]);
+  });
+  it('runs past midnight when the end is before the start', () => {
+    expect(lengthOf('22:00', '01:00')).toBe(180);
+    const [b] = layOut([entry('22:00', '01:00', 1)], 20, 60, 44);
+    expect([b!.top, b!.height]).toEqual([120, 120]);
   });
   it('keeps a late entry inside the grid', () => {
     const [b] = layOut([entry('23:50', null, 1)], 8, 60, 44);

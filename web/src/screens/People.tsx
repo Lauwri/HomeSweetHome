@@ -2,23 +2,31 @@ import { useState } from 'react';
 import type { Member, Role } from '../../../shared/types.ts';
 import { api, messageOf } from '../api.ts';
 import { useStore } from '../store.tsx';
-import { Avatar, Chip, ConfirmButton } from '../ui.tsx';
+import { Avatar, Chip, ConfirmButton, Form, Submit } from '../ui.tsx';
 
 export function PeopleEditor() {
   const { state, act } = useStore();
   const [name, setName] = useState('');
+  const [role, setRole] = useState<Role | null>(null);
+  const [missing, setMissing] = useState(false);
   const adult = state.me.role === 'adult';
   return (
     <div className="stack" style={{ gap: 14 }}>
       <div className="card" style={{ padding: '4px 14px' }}>{state.members.map((m) => <Person key={m.id} member={m} />)}</div>
       {adult && (
-        <form className="row" style={{ alignItems: 'flex-end' }} onSubmit={(e) => {
-          e.preventDefault();
-          void act(() => api('POST', '/members', { name, role: 'adult' })).then((ok) => ok && setName(''));
+        <Form className="stack" onSubmit={() => {
+          if (!role) return setMissing(true);
+          return act(() => api('POST', '/members', { name, role })).then((ok) => { if (ok) { setName(''); setRole(null); } });
         }}>
-          <label className="field grow">Add a person<input className="input" required maxLength={60} placeholder="Name" value={name} onChange={(e) => setName(e.target.value)} /></label>
-          <button className="btn soft" style={{ minHeight: 50 }}>Add</button>
-        </form>
+          <label className="field">Add a person<input className="input" required maxLength={60} placeholder="Name" value={name} onChange={(e) => setName(e.target.value)} /></label>
+          <div className="row">
+            <div className="chips grow" role="group" aria-label="Adult or child">
+              {(['adult', 'child'] as const).map((r) => <Chip key={r} on={role === r} onClick={() => { setRole(r); setMissing(false); }}>{r === 'adult' ? 'Adult' : 'Child'}</Chip>)}
+            </div>
+            <Submit className="btn">Add</Submit>
+          </div>
+          {missing && <p className="error small" role="alert">Choose Adult or Child first. Only adults see money.</p>}
+        </Form>
       )}
       {adult && <p className="small">Give each person their own invite. Children need no email, get a simpler view and never see money.</p>}
     </div>

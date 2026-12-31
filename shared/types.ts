@@ -30,8 +30,8 @@ export interface Item {
   /** YYYY-MM-DD; null puts the item in the backlog. For repeats, the first day. */
   date: string | null;
   start: string | null;
+  /** An end before the start is on the next day. */
   end: string | null;
-  minutes: number | null;
   repeat: Repeat | null;
   adultsOnly: boolean;
   createdBy: number | null;

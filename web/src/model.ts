@@ -1,6 +1,6 @@
 import type { Entry } from '../../shared/calendar.ts';
 import type { Item, Member, NoteList, State } from '../../shared/types.ts';
-import { duration, repeatLabel, timeRange } from './format.ts';
+import { repeatLabel, timeRange } from './format.ts';
 import { nameOf } from './store.tsx';
 
 export const EVERYONE = '#16302A';
@@ -32,7 +32,7 @@ export function whoLabel(item: Item, members: Member[]) {
 }
 
 export function itemMeta(item: Item, me: Member) {
-  return [timeRange(item.start, item.end), item.minutes && duration(item.minutes), repeatLabel(item.repeat), item.adultsOnly && me.role === 'adult' && 'adults only'].filter(Boolean).join(', ');
+  return [timeRange(item.start, item.end), repeatLabel(item.repeat), item.adultsOnly && me.role === 'adult' && 'adults only'].filter(Boolean).join(', ');
 }
 
 /** How an entry looks on the calendar: class name, colour and who or where. */

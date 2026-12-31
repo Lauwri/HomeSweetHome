@@ -93,6 +93,9 @@ const MIGRATIONS = [`
     id INTEGER PRIMARY KEY, household_id INTEGER NOT NULL REFERENCES households(id) ON DELETE CASCADE,
     from_id INTEGER NOT NULL REFERENCES members(id), to_id INTEGER NOT NULL REFERENCES members(id), cents INTEGER NOT NULL, date TEXT NOT NULL
   );
+`, `
+  -- How long a chore takes now follows from its start and end.
+  UPDATE items SET "end" = strftime('%H:%M', start, '+' || minutes || ' minutes') WHERE start IS NOT NULL AND "end" IS NULL AND minutes BETWEEN 1 AND 1439;
 `];
 
 export function openDb(path: string): DB {

@@ -163,6 +163,11 @@ describe('chores', () => {
     await ann.ok('PATCH', `/api/items/${id}`, { date: null });
     expect((await ann.state()).items[0]).toMatchObject({ date: null, start: null, end: null, repeat: null });
   });
+  it('can end on the next day', async () => {
+    await ann.ok('POST', '/api/items', { title: 'Party', kind: 'event', date: '2026-12-31', start: '22:00', end: '01:00' });
+    await ann.ok('POST', '/api/items', { title: 'Call', date: '2026-12-31', start: '10:00', end: '10:00' });
+    expect((await ann.state()).items).toMatchObject([{ start: '22:00', end: '01:00' }, { start: '10:00', end: null }]);
+  });
   it('refuse dates and times that do not exist', async () => {
     for (const bad of [{ date: '2026-02-30' }, { date: '2026-12-28', start: '25:00' }, { title: ' ' }])
       expect((await ann.call('POST', '/api/items', { title: 'x', ...bad })).status).toBe(400);
@@ -332,6 +337,32 @@ describe('money', () => {
     await ann.ok('POST', `/api/money/bills/${once}/pay`, { due: '2027-01-05', date: '2027-01-05' });
     expect((await ann.state()).bills).toHaveLength(1);
   });
+  it('takes a payment back, unless the bill has moved on since', async () => {
+    await ann.ok('POST', '/api/money/bills', { title: 'Rent', cents: 90000, due: '2027-01-31', categoryId: null, repeat: 1 });
+    await ann.ok('POST', '/api/money/bills', { title: 'Fine', cents: 100, due: '2027-02-05', categoryId: null, repeat: null });
+    const [rent, fine] = (await ann.state()).bills;
+    const pay = (id: number, due: string) => ann.ok('POST', `/api/money/bills/${id}/pay`, { due, date: '2027-01-30' });
+    const [first, once] = [await pay(rent!.id, rent!.due), await pay(fine!.id, fine!.due)];
+    await ann.ok('POST', `/api/undo/${first.undo}`);
+    await ann.ok('POST', `/api/undo/${once.undo}`);
+    expect((await ann.state()).bills).toMatchObject([{ title: 'Rent', due: '2027-01-31' }, { title: 'Fine', due: '2027-02-05' }]);
+    expect((await money(ann, '2027-01')).expenses).toEqual([]);
+    const again = await pay(rent!.id, '2027-01-31');
+    await pay(rent!.id, '2027-02-28');
+    expect((await ann.call('POST', `/api/undo/${again.undo}`)).status).toBe(409);
+    expect((await money(ann, '2027-01')).expenses).toHaveLength(2);
+  });
+  it('brings back a deleted split cost and a settlement', async () => {
+    await ann.ok('POST', '/api/money/expenses', expense({}));
+    const before = (await money()).balances;
+    const { undo } = await ann.ok('DELETE', `/api/money/expenses/${(await money()).splits[0]!.id}`);
+    expect((await money()).balances).not.toEqual(before);
+    await ann.ok('POST', `/api/undo/${undo}`);
+    expect((await money()).balances).toEqual(before);
+    const settled = await ann.ok('POST', '/api/money/settlements', { ...(await money()).transfers[0], date: '2027-01-02' });
+    await ann.ok('POST', `/api/undo/${settled.undo}`);
+    expect((await money()).balances).toEqual(before);
+  });
   it('keeps expenses when their category goes', async () => {
     const [first, ...rest] = (await money()).categories;
     await ann.ok('POST', '/api/money/expenses', expense({ kind: 'budget', categoryId: first!.id }));
@@ -339,5 +370,48 @@ describe('money', () => {
     const m = await money();
     expect(m.categories.at(-1)).toMatchObject({ name: 'Pets', cents: 5000 });
     expect(m.expenses).toMatchObject([{ categoryId: null, cents: 3001 }]);
+  });
+});
+
+describe('undo', () => {
+  it('brings back a chore with its people and ticks, once, and only for the person who deleted it', async () => {
+    const { id } = await ann.ok('POST', '/api/items', { title: 'Dishes', date: '2026-12-28', repeat: 'daily', people: [annId, benId] });
+    await ann.ok('PUT', `/api/items/${id}/done`, { done: true, date: '2026-12-29' });
+    const before = await ann.state();
+    const { undo } = await ann.ok('DELETE', `/api/items/${id}`);
+    expect((await ann.state()).items).toEqual([]);
+    expect((await ben.call('POST', `/api/undo/${undo}`)).status).toBe(409);
+    await ann.ok('POST', `/api/undo/${undo}`);
+    expect(await ann.state()).toEqual(before);
+    expect((await ann.call('POST', `/api/undo/${undo}`)).status).toBe(409);
+  });
+  it('does not overwrite something newer that got the same number', async () => {
+    const list = (await ann.state()).lists[0]!.id;
+    const { id } = await ann.ok('POST', '/api/notes', { listId: list, title: 'Old' });
+    const { undo } = await ann.ok('DELETE', `/api/notes/${id}`);
+    expect((await ben.ok('POST', '/api/notes', { listId: list, title: 'New' })).id).toBe(id);
+    await ann.ok('POST', `/api/undo/${undo}`);
+    expect((await ann.state()).notes.map((n) => n.title).sort()).toEqual(['New', 'Old']);
+  });
+  it('brings back a list with its notes, and refuses a note whose list is gone', async () => {
+    const { id } = await ann.ok('POST', '/api/lists', { name: 'Cottage', icon: 'tent', color: '#2C5BC7', share: 'me' });
+    await ann.ok('POST', '/api/notes', { listId: id, title: 'Firewood' });
+    const note = await ann.ok('POST', '/api/notes', { listId: id, title: 'Matches' });
+    const one = await ann.ok('DELETE', `/api/notes/${note.id}`);
+    const all = await ann.ok('DELETE', `/api/lists/${id}`);
+    expect((await ann.call('POST', `/api/undo/${one.undo}`)).status).toBe(409);
+    await ann.ok('POST', `/api/undo/${all.undo}`);
+    const s = await ann.state();
+    expect(s.lists.at(-1)).toMatchObject({ name: 'Cottage', share: 'me' });
+    expect(s.notes).toMatchObject([{ title: 'Firewood', listId: s.lists.at(-1)!.id }]);
+  });
+  it('puts back everything that was cleared from the shopping list', async () => {
+    for (const title of ['Milk', 'Bread', 'Rice']) await ann.ok('POST', '/api/shopping', { title });
+    const [milk, bread] = (await ann.state()).shopping;
+    for (const s of [milk, bread]) await ann.ok('PATCH', `/api/shopping/${s!.id}`, { done: true });
+    const { undo } = await ann.ok('DELETE', '/api/shopping/done');
+    expect((await ann.state()).shopping).toHaveLength(1);
+    await ann.ok('POST', `/api/undo/${undo}`);
+    expect((await ann.state()).shopping.map((s) => [s.title, s.done])).toEqual([['Milk', true], ['Bread', true], ['Rice', false]]);
   });
 });

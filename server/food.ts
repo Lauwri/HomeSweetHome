@@ -20,7 +20,7 @@ export function foodState(db: DB, householdId: number): Pick<State, 'meals' | 's
   };
 }
 
-export function foodRoutes({ api, db, findMember }: Section) {
+export function foodRoutes({ api, db, undo, findMember }: Section) {
   /** Puts something on the list. If it is already there, only the amount grows. */
   function addToList(householdId: number, item: z.infer<typeof ingredient>) {
     const key = item.title.toLowerCase();
@@ -52,8 +52,9 @@ export function foodRoutes({ api, db, findMember }: Section) {
   api.delete('/meals/:date', (c) => {
     const me = c.get('member');
     adultsOnly(me);
-    db.prepare('DELETE FROM meals WHERE household_id = ? AND date = ?').run(me.household_id, c.req.param('date'));
-    return c.json({ ok: true });
+    const meal = db.prepare('SELECT id FROM meals WHERE household_id = ? AND date = ?').get(me.household_id, c.req.param('date')) as { id: number } | undefined;
+    if (!meal) return c.json({ ok: true });
+    return c.json({ undo: undo.offer(me, undo.remove('meals', meal.id)) });
   });
 
   api.post('/meals/:date/shop', (c) => {
@@ -85,11 +86,14 @@ export function foodRoutes({ api, db, findMember }: Section) {
   });
 
   api.delete('/shopping/done', (c) => {
-    db.prepare('DELETE FROM shopping WHERE household_id = ? AND done_at IS NOT NULL').run(c.get('member').household_id);
-    return c.json({ ok: true });
+    const me = c.get('member');
+    const back = db.transaction(() => (db.prepare('SELECT id FROM shopping WHERE household_id = ? AND done_at IS NOT NULL').all(me.household_id) as { id: number }[]).map(({ id }) => undo.remove('shopping', id)))();
+    return c.json({ undo: undo.offer(me, () => back.forEach((put) => put())) });
   });
   api.delete('/shopping/:id', (c) => {
-    db.prepare('DELETE FROM shopping WHERE id = ? AND household_id = ?').run(idParam(c), c.get('member').household_id);
-    return c.json({ ok: true });
+    const me = c.get('member');
+    const row = db.prepare('SELECT id FROM shopping WHERE id = ? AND household_id = ?').get(idParam(c), me.household_id) as { id: number } | undefined;
+    if (!row) return c.json({ ok: true });
+    return c.json({ undo: undo.offer(me, undo.remove('shopping', row.id)) });
   });
 }

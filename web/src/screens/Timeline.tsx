@@ -1,5 +1,5 @@
-import { useState, type CSSProperties } from 'react';
-import { layOut, toMinutes, type Entry } from '../../../shared/calendar.ts';
+import { useState, type CSSProperties, type ReactNode } from 'react';
+import { endOf, layOut, toMinutes, type Entry } from '../../../shared/calendar.ts';
 import { timeRange } from '../format.ts';
 import { useNow } from '../hooks.ts';
 import { entryLook, itemMeta } from '../model.ts';
@@ -9,20 +9,24 @@ import { useEntryActions } from './Rows.tsx';
 
 export interface Column { key: string; name: string; entries: Entry[] }
 
-/** Today by the hour, one column for each entry in `columns`, with a marker at the current time. */
-export function HourGrid({ columns, hourHeight, onPick }: { columns: Column[]; hourHeight: number; onPick: (time: string, column: Column) => void }) {
+/** The first hour the timeline shows, so that now is near its top. */
+export const firstHour = (minutes: number) => Math.max(0, Math.floor(minutes / 60) - 1);
+
+/** Today by the hour, one column for each entry in `columns`, with a marker at the current time. `header` goes right above the columns. */
+export function HourGrid({ columns, header, hourHeight, onPick }: { columns: Column[]; header?: ReactNode; hourHeight: number; onPick: (time: string, column: Column) => void }) {
   const { state } = useStore();
   const { open, toggle } = useEntryActions();
   const now = useNow();
   const [early, setEarly] = useState(false);
-  const starts = columns.flatMap((c) => c.entries).flatMap((e) => (e.start ? [Math.floor(toMinutes(e.start) / 60)] : []));
-  const from = early ? 0 : Math.max(0, Math.min(8, ...starts, Math.floor(now.minutes / 60) - 1));
+  const from = early ? 0 : firstHour(now.minutes);
+  const over = new Set(columns.flatMap((c) => c.entries).filter((e) => endOf(e) <= from * 60).map((e) => e.key)).size;
   const nowTop = ((now.minutes - from * 60) / 60) * hourHeight;
   const template = `var(--rail) repeat(${columns.length}, minmax(0, 1fr))`;
 
   return (
     <div className="stack">
-      {from > 0 && <button type="button" className="btn soft" style={{ alignSelf: 'flex-start' }} onClick={() => setEarly(true)}>Show earlier hours</button>}
+      {from > 0 && <button type="button" className="btn soft" style={{ alignSelf: 'flex-start' }} onClick={() => setEarly(true)}>Show earlier hours{over > 0 && `, ${over} ${over === 1 ? 'thing' : 'things'}`}</button>}
+      {header}
       <div className="hours">
         <span className="rail" /><span className="elapsed" style={{ height: nowTop }} />
         {Array.from({ length: 24 - from }, (_, i) => {
@@ -38,6 +42,7 @@ export function HourGrid({ columns, hourHeight, onPick }: { columns: Column[]; h
         <div className="now-line" role="img" aria-label={`Now ${now.label}`} style={{ top: nowTop }}><i /><b /><time>{now.label}</time></div>
         {columns.map((c, col) => layOut(c.entries, from, hourHeight, Math.min(44, hourHeight)).map((b) => {
           const look = entryLook(b.entry, state);
+          const own = b.entry.type === 'item' ? b.entry.item : b.entry.note; // Something from last night starts at 00:00 here.
           const share = `(100% - var(--rail) - 4px) / ${columns.length}`;
           const style = {
             top: b.top + 1, height: b.height - 2, width: `calc(${share} / ${b.cols} - 5px)`,
@@ -47,7 +52,7 @@ export function HourGrid({ columns, hourHeight, onPick }: { columns: Column[]; h
             <div key={c.key + b.entry.key} className={`block ${look.className}`} style={style}>
               <button type="button" onClick={() => open(b.entry)}>
                 <strong className={`ellipsis${b.entry.done ? ' done' : ''}`}>{b.entry.title}</strong>
-                <span className={b.height < 80 ? 'ellipsis' : undefined}>{timeRange(b.entry.start, b.entry.end)}, {look.label}</span>
+                <span className={b.height < 80 ? 'ellipsis' : undefined}>{timeRange(own.start, own.end)}, {look.label}</span>
               </button>
               {!(b.entry.type === 'item' && b.entry.item.kind === 'event') && <Tick done={b.entry.done} label={b.entry.title} onClick={() => toggle(b.entry)} />}
             </div>
@@ -63,7 +68,7 @@ export function DayLine({ date, entries }: { date: string; entries: Entry[] }) {
   const { state } = useStore();
   const { open, toggle } = useEntryActions();
   const now = useNow();
-  const passed = entries.filter((e) => e.start && toMinutes(e.start) <= now.minutes).length;
+  const passed = entries.filter((e) => !e.start || toMinutes(e.start) <= now.minutes).length;
   const marker = <li key="now" className="now-row" aria-label={`Now ${now.label}`}><time>{now.label}</time><span className="dot" style={{ background: 'var(--now)' }} /><i /></li>;
   const rows = entries.map((e) => {
     const look = entryLook(e, state, '6px');

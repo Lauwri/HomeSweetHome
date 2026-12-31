@@ -13,10 +13,11 @@ import { foodRoutes, foodState } from './food.ts';
 import { adultsOnly, body, day, fail, idParam, name, title, type Env, type MemberRow, type UserRow } from './http.ts';
 import type { SendMail } from './mail.ts';
 import { addDefaultCategories, balancesOf, billsOf, moneyRoutes } from './money.ts';
+import { Undo } from './undo.ts';
 
 interface Options { db: DB; baseUrl: string; sendMail: SendMail; trustProxy?: boolean }
 interface ItemRow {
-  id: number; household_id: number; kind: 'chore' | 'event'; title: string; everyone: number; date: string | null; start: string | null; end: string | null; minutes: number | null;
+  id: number; household_id: number; kind: 'chore' | 'event'; title: string; everyone: number; date: string | null; start: string | null; end: string | null;
   repeat: Item['repeat']; adults_only: number; created_by: number | null; done_at: number | null;
   people: Involved[];
 }
@@ -39,7 +40,7 @@ const time = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).nullable();
 const role = z.enum(['adult', 'child']);
 const itemFields = z.object({
   kind: z.enum(['chore', 'event']), title, people: z.array(z.int()).max(50), everyone: z.boolean(), date, start: time, end: time,
-  minutes: z.int().min(1).max(1440).nullable(), repeat: z.enum(['daily', 'weekly', 'biweekly', 'monthly']).nullable(), adultsOnly: z.boolean(),
+  repeat: z.enum(['daily', 'weekly', 'biweekly', 'monthly']).nullable(), adultsOnly: z.boolean(),
 }).partial();
 const listFields = z.object({ name, icon: z.enum(ICONS), color: z.enum(LIST_COLORS), share: z.union([z.literal('all'), z.literal('me'), z.int()]) });
 const noteFields = z.object({ listId: z.int(), title, body: z.string().max(5000), date, start: time, end: time, flagged: z.boolean(), urgent: z.boolean(), done: z.boolean() }).partial();
@@ -217,6 +218,7 @@ export function createApp({ db, baseUrl, sendMail, trustProxy = false }: Options
   // --- everything below needs a household ----------------------------------
 
   const api = new Hono<Env>();
+  const undo = new Undo(db);
   api.use(async (c, next) => {
     const user = currentUser(c);
     const member = user && memberOf(user.id);
@@ -252,7 +254,7 @@ export function createApp({ db, baseUrl, sendMail, trustProxy = false }: Options
 
   const toItem = (i: ItemRow): Item => ({
     id: i.id, kind: i.kind, title: i.title, people: i.people, everyone: !!i.everyone,
-    date: i.date, start: i.start, end: i.end, minutes: i.minutes, repeat: i.repeat, adultsOnly: !!i.adults_only, createdBy: i.created_by, done: i.done_at !== null,
+    date: i.date, start: i.start, end: i.end, repeat: i.repeat, adultsOnly: !!i.adults_only, createdBy: i.created_by, done: i.done_at !== null,
   });
   const toList = (l: ListRow): NoteList => ({ id: l.id, name: l.name, icon: l.icon, color: l.color, ownerId: l.owner_id, share: l.share === 'member' ? l.share_with ?? 'me' : l.share });
   const toNote = (n: NoteRow): Note => ({
@@ -394,13 +396,14 @@ export function createApp({ db, baseUrl, sendMail, trustProxy = false }: Options
 
   function saveItem(me: MemberRow, before: ItemRow | null, input: z.infer<typeof itemFields>): number {
     const old = before ? toItem(before)
-      : { kind: 'chore' as const, title: '', everyone: false, date: null, start: null, end: null, minutes: null, repeat: null, adultsOnly: false };
+      : { kind: 'chore' as const, title: '', everyone: false, date: null, start: null, end: null, repeat: null, adultsOnly: false };
     const { people: wanted, ...fields } = input;
     const next = { ...old, ...fields };
     if (!next.title) throw fail(400, 'Give it a name first.');
     if (wanted?.length) next.everyone = false;
     if (!next.date) { next.start = null; next.repeat = null; }
-    if (!next.start || (next.end && next.end <= next.start)) next.end = null;
+    // An end before the start is on the next day.
+    if (!next.start || next.end === next.start) next.end = null;
 
     const people = nextPeople(me, before, wanted, next.kind, next.everyone);
     const now = people.filter((p) => p.status !== 'no').map((p) => p.id);
@@ -415,17 +418,17 @@ export function createApp({ db, baseUrl, sendMail, trustProxy = false }: Options
 
     const values = {
       id: before?.id ?? null, household_id: me.household_id, kind: next.kind, title: next.title, everyone: +next.everyone, date: next.date, start: next.start,
-      end: next.end, minutes: next.minutes, repeat: next.repeat, adults_only: +next.adultsOnly, created_by: me.id, created_at: Date.now(),
+      end: next.end, repeat: next.repeat, adults_only: +next.adultsOnly, created_by: me.id, created_at: Date.now(),
     };
     return db.transaction(() => {
       let id = before?.id;
       if (id !== undefined) {
-        db.prepare(`UPDATE items SET kind = @kind, title = @title, everyone = @everyone, date = @date, start = @start, "end" = @end, minutes = @minutes,
+        db.prepare(`UPDATE items SET kind = @kind, title = @title, everyone = @everyone, date = @date, start = @start, "end" = @end,
           repeat = @repeat, adults_only = @adults_only WHERE id = @id`).run(values);
         db.prepare('DELETE FROM item_people WHERE item_id = ?').run(id);
       } else {
-        ({ id } = db.prepare(`INSERT INTO items (household_id, kind, title, everyone, date, start, "end", minutes, repeat, adults_only, created_by, created_at)
-          VALUES (@household_id, @kind, @title, @everyone, @date, @start, @end, @minutes, @repeat, @adults_only, @created_by, @created_at) RETURNING id`).get(values) as { id: number });
+        ({ id } = db.prepare(`INSERT INTO items (household_id, kind, title, everyone, date, start, "end", repeat, adults_only, created_by, created_at)
+          VALUES (@household_id, @kind, @title, @everyone, @date, @start, @end, @repeat, @adults_only, @created_by, @created_at) RETURNING id`).get(values) as { id: number });
       }
       for (const p of people) db.prepare('INSERT INTO item_people (item_id, member_id, status, asked_by) VALUES (?, ?, ?, ?)').run(id, p.id, p.status, p.askedBy);
       return id;
@@ -450,8 +453,7 @@ export function createApp({ db, baseUrl, sendMail, trustProxy = false }: Options
     const me = c.get('member');
     const item = findItem(me, idParam(c));
     if (me.role !== 'adult' && item.created_by !== me.id) throw fail(403, 'Ask an adult to delete this one.');
-    db.prepare('DELETE FROM items WHERE id = ?').run(item.id);
-    return c.json({ ok: true });
+    return c.json({ undo: undo.offer(me, undo.remove('items', item.id, [['item_people', 'item_id'], ['ticks', 'item_id']])) });
   });
 
   api.put('/items/:id/done', async (c) => {
@@ -518,8 +520,7 @@ export function createApp({ db, baseUrl, sendMail, trustProxy = false }: Options
     const me = c.get('member');
     const list = findList(me, idParam(c));
     if (!mayManageList(me, list)) throw fail(403, 'Only the person who made this list can delete it.');
-    db.prepare('DELETE FROM lists WHERE id = ?').run(list.id);
-    return c.json({ ok: true });
+    return c.json({ undo: undo.offer(me, undo.remove('lists', list.id, [['notes', 'list_id']])) });
   });
 
   function saveNote(me: MemberRow, before: NoteRow | null, input: z.infer<typeof noteFields>) {
@@ -530,7 +531,7 @@ export function createApp({ db, baseUrl, sendMail, trustProxy = false }: Options
     const n = { ...old, ...input };
     if (!n.title) throw fail(400, 'Write something first.');
     if (!n.date) n.start = null;
-    if (!n.start || (n.end && n.end <= n.start)) n.end = null;
+    if (!n.start || n.end === n.start) n.end = null;
     const values = {
       id: before?.id ?? null, list_id: listId, title: n.title, body: n.body, date: n.date, start: n.start, end: n.end,
       flagged: +n.flagged, urgent: +n.urgent, done_at: n.done ? before?.done_at ?? Date.now() : null, created_at: Date.now(),
@@ -556,12 +557,17 @@ export function createApp({ db, baseUrl, sendMail, trustProxy = false }: Options
     return c.json({ ok: true });
   });
   api.delete('/notes/:id', (c) => {
-    db.prepare('DELETE FROM notes WHERE id = ?').run(findNote(c.get('member'), idParam(c)).id);
-    return c.json({ ok: true });
+    const me = c.get('member');
+    return c.json({ undo: undo.offer(me, undo.remove('notes', findNote(me, idParam(c)).id)) });
   });
 
-  foodRoutes({ api, db, findMember });
-  moneyRoutes({ api, db, findMember });
+  foodRoutes({ api, db, undo, findMember });
+  moneyRoutes({ api, db, undo, findMember });
+
+  api.post('/undo/:token', (c) => {
+    undo.use(c.get('member'), c.req.param('token'));
+    return c.json({ ok: true });
+  });
 
   app.route('/api', api);
   app.all('/api/*', (c) => c.json({ error: 'Not found.' }, 404));

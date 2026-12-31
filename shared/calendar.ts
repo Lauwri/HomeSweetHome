@@ -46,7 +46,7 @@ export type Entry =
   | { type: 'item'; key: string; date: string; title: string; start: string | null; end: string | null; done: boolean; item: Item }
   | { type: 'note'; key: string; date: string; title: string; start: string | null; end: string | null; done: boolean; note: Note };
 
-/** Everything on one day: chores, events and dated notes, timed ones first in time order. */
+/** Everything on one day: chores, events and dated notes. Those without a time come first, then the rest in time order. */
 export function entriesOn(state: Pick<State, 'items' | 'ticks' | 'notes'>, date: string): Entry[] {
   const items: Entry[] = state.items.filter((i) => occursOn(i, date)).map((item) => ({
     type: 'item', key: `i${item.id}`, date, title: item.title, start: item.start, end: item.end, item,
@@ -55,16 +55,26 @@ export function entriesOn(state: Pick<State, 'items' | 'ticks' | 'notes'>, date:
   const notes: Entry[] = state.notes.filter((n) => n.date === date).map((note) => ({
     type: 'note', key: `n${note.id}`, date, title: note.title, start: note.start, end: note.end, done: note.done, note,
   }));
-  return [...items, ...notes].sort((a, b) => (a.start ?? '99').localeCompare(b.start ?? '99') || a.title.localeCompare(b.title));
+  return [...items, ...notes].sort((a, b) => (a.start ?? '').localeCompare(b.start ?? '') || a.title.localeCompare(b.title));
 }
 
 export const toMinutes = (time: string) => Number(time.slice(0, 2)) * 60 + Number(time.slice(3));
+
+const DAY_MINUTES = 24 * 60;
+/** Minutes from start to end. An end before the start is on the next day. */
+export const lengthOf = (start: string, end: string) => (toMinutes(end) - toMinutes(start) + DAY_MINUTES) % DAY_MINUTES;
+export const addMinutes = (time: string, n: number) => {
+  const total = (toMinutes(time) + n) % DAY_MINUTES;
+  return `${String(Math.floor(total / 60)).padStart(2, '0')}:${String(total % 60).padStart(2, '0')}`;
+};
+/** When a timed entry is over, in minutes from the start of its day. Without an end it is given an hour. */
+export const endOf = (e: { start: string | null; end: string | null }) => toMinutes(e.start!) + ((e.end && lengthOf(e.start!, e.end)) || 60);
 
 export interface Block { entry: Entry; top: number; height: number; col: number; cols: number }
 
 /**
  * Places timed entries on an hour grid. An entry shorter than `minHeight` is drawn that tall,
- * and entries that would touch on screen share the width side by side.
+ * and entries that would touch on screen share the width side by side. Whatever is over before `fromHour` is left out.
  */
 export function layOut(entries: Entry[], fromHour: number, pxPerHour: number, minHeight: number): Block[] {
   const px = (minutes: number) => (minutes * pxPerHour) / 60;
@@ -77,9 +87,9 @@ export function layOut(entries: Entry[], fromHour: number, pxPerHour: number, mi
     group = [];
   };
   for (const entry of entries) {
-    if (!entry.start) continue;
-    const start = toMinutes(entry.start);
-    const length = entry.end && entry.end > entry.start ? toMinutes(entry.end) - start : (entry.type === 'item' && entry.item.minutes) || 60;
+    if (!entry.start || endOf(entry) <= fromHour * 60) continue;
+    const start = Math.max(toMinutes(entry.start), fromHour * 60);
+    const length = endOf(entry) - start;
     const top = Math.min(px(start - fromHour * 60), limit - minHeight);
     const block: Block = { entry, top, height: Math.min(Math.max(minHeight, px(length)), limit - top), col: 0, cols: 1 };
     if (group.every((b) => b.top + b.height <= top)) close();

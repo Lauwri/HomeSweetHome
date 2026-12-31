@@ -19,7 +19,7 @@ export function relativeDay(date: string, today: string) {
 }
 export const inSentence = (date: string, today: string) => relativeDay(date, today).replace(/^T(oday|omorrow)$/, 't$1');
 export const timeRange = (start: string | null, end: string | null) => (start ? (end ? `${start} to ${end}` : start) : '');
-export const duration = (minutes: number) => (minutes < 60 ? `${minutes} min` : `${minutes / 60} h`);
+export const duration = (minutes: number) => [minutes >= 60 && `${Math.floor(minutes / 60)} h`, minutes % 60 && `${minutes % 60} min`].filter(Boolean).join(' ');
 
 export const REPEATS: [Repeat | null, string][] = [[null, 'Never'], ['daily', 'Every day'], ['weekly', 'Every week'], ['biweekly', 'Every 2 weeks'], ['monthly', 'Every month']];
 export const repeatLabel = (repeat: Repeat | null) => (repeat ? REPEATS.find(([r]) => r === repeat)![1].toLowerCase() : '');

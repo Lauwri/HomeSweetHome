@@ -6,7 +6,7 @@ import { useNow } from '../hooks.ts';
 import { shareLabel } from '../model.ts';
 import { go } from '../router.ts';
 import { useStore } from '../store.tsx';
-import { Icon, IconButton, Tick, type IconName } from '../ui.tsx';
+import { Form, Icon, IconButton, PageTitle, Submit, Tick, type IconName } from '../ui.tsx';
 
 interface Tile { key: string; name: string; icon: IconName; color: string; notes: Note[] }
 
@@ -35,7 +35,7 @@ export function Notes({ path }: { path: string }) {
   if (list) return <ListScreen key={list.id} title={list.name} subtitle={shareLabel(list, state)} list={list} notes={state.notes.filter((n) => n.listId === list.id)} today={today} />;
   return (
     <div className="stack wide">
-      <h1>Notes</h1>
+      <PageTitle title="Notes" />
       <div className="tiles">
         {tiles.map((t) => (
           <button type="button" className="tile" key={t.key} style={{ background: t.color }} onClick={() => go(`/notes/${t.key}`)}><span className="row between"><Icon name={t.icon} size={24} /><b>{t.notes.length}</b></span>{t.name}</button>
@@ -72,10 +72,10 @@ function ListScreen({ title, subtitle, list, notes, today }: { title: string; su
         {list && mayManage(list, state) && <IconButton icon="edit" label="Edit list" onClick={() => setSheet({ type: 'list', list })} />}
       </header>
       {list && (
-        <form className="row" onSubmit={(e) => { e.preventDefault(); void act(() => api('POST', '/notes', { listId: list.id, title: draft })).then((ok) => ok && setDraft('')); }}>
+        <Form className="row" onSubmit={() => act(() => api('POST', '/notes', { listId: list.id, title: draft })).then((ok) => ok && setDraft(''))}>
           <input className="input grow" aria-label="Add to this list" required maxLength={200} placeholder="Add to this list" value={draft} onChange={(e) => setDraft(e.target.value)} />
-          <button className="btn" style={{ minHeight: 50 }}>Add</button>
-        </form>
+          <Submit>Add</Submit>
+        </Form>
       )}
       {open.length ? rows(open) : <p className="lead">Nothing here right now.</p>}
       {done.length > 0 && <button type="button" className="btn soft" aria-expanded={showDone} onClick={() => setShowDone(!showDone)}>{showDone ? 'Hide' : 'Show'} {done.length} completed</button>}
@@ -87,16 +87,16 @@ function ListScreen({ title, subtitle, list, notes, today }: { title: string; su
 function NoteRow({ note, today, showList }: { note: Note; today: string; showList: boolean }) {
   const { state, act, setSheet } = useStore();
   const meta = [showList && state.lists.find((l) => l.id === note.listId)?.name, note.date && relativeDay(note.date, today), timeRange(note.start, note.end), note.urgent && 'urgent'].filter(Boolean).join(', ');
-  const change = (body: Partial<Note>) => void act(() => api('PATCH', `/notes/${note.id}`, body));
+  const patch = (body: Partial<Note>) => api('PATCH', `/notes/${note.id}`, body);
   return (
     <li className="item">
-      <Tick done={note.done} label={note.title} onClick={() => change({ done: !note.done })} />
+      <Tick done={note.done} label={note.title} onClick={() => void (note.done ? act(() => patch({ done: false })) : act(() => patch({ done: true }), `${note.title} is done.`, () => patch({ done: false })))} />
       <button type="button" className="text" onClick={() => setSheet({ type: 'note', note })}>
         <span className={note.done ? 'done' : ''}>{note.title}</span>
         {note.body && <span style={{ fontWeight: 400, whiteSpace: 'pre-line' }}>{note.body}</span>}
         {meta && <span className="small">{meta}</span>}
       </button>
-      <button type="button" className="icon-btn bare" aria-pressed={note.flagged} aria-label={`Flag ${note.title}`} style={{ color: note.flagged ? '#A65A00' : '#8FA69E' }} onClick={() => change({ flagged: !note.flagged })}><Icon name="flag" size={20} fill={note.flagged ? 'currentColor' : 'none'} /></button>
+      <button type="button" className="icon-btn bare" aria-pressed={note.flagged} aria-label={`Flag ${note.title}`} style={{ color: note.flagged ? '#A65A00' : 'var(--dash)' }} onClick={() => void act(() => patch({ flagged: !note.flagged }))}><Icon name="flag" size={20} fill={note.flagged ? 'currentColor' : 'none'} /></button>
     </li>
   );
 }

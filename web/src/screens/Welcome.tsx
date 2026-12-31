@@ -3,6 +3,7 @@ import type { Me, Role } from '../../../shared/types.ts';
 import { api, messageOf } from '../api.ts';
 import { go } from '../router.ts';
 import { useStore } from '../store.tsx';
+import { ToastText } from '../ui.tsx';
 import { PeopleEditor } from './People.tsx';
 
 const House = () => (
@@ -140,13 +141,13 @@ export function Setup({ name, onDone, onSignedOut }: { name: string; onDone: (to
 }
 
 export function PeopleStep() {
-  const { state, toast } = useStore();
+  const { state } = useStore();
   return (
     <main className="welcome">
       <header><p className="small">{state.household.name}</p><h1>Who lives here?</h1></header>
       <PeopleEditor />
       <button type="button" className="btn big" style={{ marginTop: 'auto' }} onClick={() => go('/', true)}>Open the app</button>
-      <p className="toast" role="status">{toast}</p>
+      <ToastText />
     </main>
   );
 }

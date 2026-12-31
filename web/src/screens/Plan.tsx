@@ -7,13 +7,19 @@ import { useNow, useWide } from '../hooks.ts';
 import { asksMe, entryLook, isOpen, itemMeta, whoLabel } from '../model.ts';
 import { go } from '../router.ts';
 import { useStore } from '../store.tsx';
-import { Avatars, IconButton, Segments } from '../ui.tsx';
+import { Avatars, PageTitle, PeriodNav, Segments } from '../ui.tsx';
 import { Planner } from './Planner.tsx';
 import { DayLine } from './Timeline.tsx';
 
 export type View = 'week' | 'month' | 'backlog';
 export const backlogOf = (state: State) => state.items.filter((i) => !i.date && !i.done);
 export const planPath = (view: View, date: string) => `/plan/${view}/${date}`;
+
+/** The day in the address, if there is one. */
+export function planDate(path: string) {
+  const date = path.match(/^\/plan\/\w+\/(\d{4}-\d{2}-\d{2})$/)?.[1];
+  return date && !Number.isNaN(Date.parse(date)) ? date : undefined;
+}
 
 export function periodLabel(view: View, date: string) {
   if (view === 'month') return monthName(date);
@@ -25,9 +31,8 @@ export const step = (view: View, date: string, n: number) => (view === 'month' ?
 export function Plan({ path }: { path: string }) {
   const { today } = useNow();
   const wide = useWide();
-  const [, viewPart, datePart] = path.match(/^\/plan\/(week|month|backlog)\/(\d{4}-\d{2}-\d{2})$/) ?? [];
-  const view = (viewPart ?? 'week') as View;
-  const date = datePart && !Number.isNaN(Date.parse(datePart)) ? datePart : today;
+  const view = (path.match(/^\/plan\/(week|month|backlog)\//)?.[1] ?? 'week') as View;
+  const date = planDate(path) ?? today;
   // On a wide screen the backlog is always beside the calendar.
   return wide ? <Planner view={view === 'backlog' ? 'week' : view} date={date} today={today} /> : <PhonePlan view={view} date={date} today={today} />;
 }
@@ -40,15 +45,11 @@ function PhonePlan({ view, date, today }: { view: View; date: string; today: str
   const pick = (d: string) => go(planPath(view, d), true);
   return (
     <div className="stack wide" style={{ gap: 16 }}>
-      <header className="row between"><h1>Plan</h1>{date !== today && view !== 'backlog' && <button type="button" className="btn soft" onClick={() => pick(today)}>Today</button>}</header>
+      <PageTitle title="Plan">{date !== today && view !== 'backlog' && <button type="button" className="btn soft" onClick={() => pick(today)}>Today</button>}</PageTitle>
       <Segments label="View" value={view} onChange={(v) => go(planPath(v, date), true)} options={[['week', 'Week'], ['month', 'Month'], ['backlog', 'Backlog']]} />
       {view === 'backlog' ? <Backlog items={backlog} today={today} /> : (
         <>
-          <div className="row between">
-            <IconButton icon="left" label={`Previous ${view}`} onClick={() => pick(step(view, date, -1))} />
-            <h2>{periodLabel(view, date)}</h2>
-            <IconButton icon="right" label={`Next ${view}`} onClick={() => pick(step(view, date, 1))} />
-          </div>
+          <PeriodNav unit={view} label={periodLabel(view, date)} onStep={(n) => pick(step(view, date, n))} />
           {view === 'week' && <DayButtons className="strip" days={Array.from({ length: 7 }, (_, i) => addDays(weekStart(date), i))} date={date} today={today} onPick={pick} />}
           {view === 'month' && <DayButtons className="month" days={monthGrid(date)} date={date} today={today} onPick={pick} />}
           <section className="stack">
@@ -113,7 +114,7 @@ function Backlog({ items, today }: { items: Item[]; today: string }) {
             {asksMe(i, state.me)
               ? <button type="button" className="btn" onClick={() => void act(() => api('POST', `/items/${i.id}/answer`, { yes: true }), `${i.title} is yours.`)}>I’ll do it</button>
               : isOpen(i)
-                ? <button type="button" className="btn" onClick={() => void act(() => api('PATCH', `/items/${i.id}`, { people: [state.me.id], date: today }), `${i.title} is yours, today.`)}>I’ll take it</button>
+                ? <button type="button" className="btn" onClick={() => void act(() => api('PATCH', `/items/${i.id}`, { people: [state.me.id], date: today }), `${i.title} is yours, today.`)}>Take it today</button>
                 : <button type="button" className="btn" onClick={() => void act(() => api('PATCH', `/items/${i.id}`, { date: today }), `${i.title} moved to today.`)}>Do it today</button>}
             <button type="button" className="btn soft" onClick={() => setSheet({ type: 'item', item: i, date: null })}>Plan it</button>
           </div>

@@ -1,4 +1,4 @@
-import { addDays, entriesOn, type Entry } from '../../../shared/calendar.ts';
+import { addDays, endOf, entriesOn, toMinutes, type Entry } from '../../../shared/calendar.ts';
 import { euros } from '../../../shared/money.ts';
 import type { State } from '../../../shared/types.ts';
 import { api } from '../api.ts';
@@ -7,9 +7,9 @@ import { useNow, useWide } from '../hooks.ts';
 import { asksMe, involved, isMine, isOpen } from '../model.ts';
 import { go } from '../router.ts';
 import { nameOf, useStore } from '../store.tsx';
-import { IconButton, Tick } from '../ui.tsx';
+import { PageTitle, Tick } from '../ui.tsx';
 import { AskCard, EntryRows, useEntryActions } from './Rows.tsx';
-import { HourGrid, type Column } from './Timeline.tsx';
+import { firstHour, HourGrid, type Column } from './Timeline.tsx';
 
 /** Chores whose day has passed without being done. Repeating ones are left alone, since the next one is on its way. */
 function lateChores(state: State, today: string): Entry[] {
@@ -24,16 +24,6 @@ function useDay() {
   const entries = entriesOn(state, today);
   const mine = entries.filter((e) => (e.type === 'note' ? true : isMine(e.item, state.me)));
   return { state, today, mine, others: entries.filter((e) => !mine.includes(e)), late: lateChores(state, today), asks: state.items.filter((i) => asksMe(i, state.me) && !i.done) };
-}
-
-function Header({ title, today }: { title: string; today: string }) {
-  const { setSheet } = useStore();
-  return (
-    <header className="row between">
-      <div><p className="small">{longDay(today)}</p><h1>{title}</h1></div>
-      <IconButton icon="people" label="Household and people" onClick={() => setSheet({ type: 'household' })} />
-    </header>
-  );
 }
 
 /** Tonight's dinner and, for adults, the next bill when it is due within a week. */
@@ -58,7 +48,10 @@ const anyTime = (entries: Entry[]) => entries.filter((e) => !e.start);
 function ByTheHour({ today }: { today: string }) {
   const { state, setSheet } = useStore();
   const wide = useWide();
-  const entries = entriesOn(state, today).filter((e) => e.start);
+  const { minutes } = useNow();
+  // Something that began last evening is here until it ends.
+  const running = entriesOn(state, addDays(today, -1)).filter((e) => e.start && e.end && e.end < e.start && toMinutes(e.end) > minutes).map((e): Entry => ({ ...e, key: `y${e.key}`, start: '00:00' }));
+  const entries = [...running, ...entriesOn(state, today).filter((e) => e.start)];
   const notes = entries.filter((e) => e.type === 'note');
   const columns: (Column & { color?: string; people?: number[] })[] = !wide ? [{ key: 'all', name: 'Everyone', entries }] : [
     ...state.members.map((m) => ({
@@ -72,12 +65,11 @@ function ByTheHour({ today }: { today: string }) {
       <h2>By the hour</h2>
       <div className="by-hour">
         <div className="stack" style={{ minWidth: wide ? 62 + columns.length * 130 : undefined }}>
-          {wide && (
+          <HourGrid columns={columns} hourHeight={wide ? 44 : 60} header={wide && (
             <div style={{ display: 'grid', gridTemplateColumns: `62px repeat(${columns.length}, minmax(0, 1fr))` }}>
               <span />{columns.map((c) => <div className="row" style={{ gap: 8, fontWeight: 650, padding: '0 4px' }} key={c.key}>{c.color ? <span className="dot" style={{ background: c.color }} /> : c.key === 'open' ? <span className="dot open" /> : null}{c.name}</div>)}
             </div>
-          )}
-          <HourGrid columns={columns} hourHeight={wide ? 44 : 60} onPick={(start, column) => setSheet({ type: 'add', preset: { date: today, start, people: columns.find((c) => c.key === column.key)?.people } })} />
+          )} onPick={(start, column) => setSheet({ type: 'add', preset: { date: today, start, people: columns.find((c) => c.key === column.key)?.people } })} />
         </div>
       </div>
     </section>
@@ -86,15 +78,21 @@ function ByTheHour({ today }: { today: string }) {
 
 export function Today() {
   const { state, today, mine, others, late, asks } = useDay();
+  const { minutes } = useNow();
   const left = mine.filter(isToDo).length + late.length;
+  // The timeline starts around now, so what is still to do from before that is listed instead.
+  const missed = mine.filter((e) => isToDo(e) && e.start && endOf(e) <= firstHour(minutes) * 60);
   return (
     <div className="stack wide today-page">
-      <Header today={today} title={left ? `${left} ${left === 1 ? 'thing' : 'things'} to do` : `All clear, ${state.me.name}`} />
+      <PageTitle above={longDay(today)} title={left ? `${left} ${left === 1 ? 'thing' : 'things'} to do` : `All clear, ${state.me.name}`} />
       {asks.map((i) => <AskCard key={i.id} item={i} today={today} />)}
       <Cards today={today} />
+      <div className="lists">
       {late.length > 0 && <section className="stack"><h2>Left from before</h2><EntryRows entries={late} late /></section>}
+      {missed.length > 0 && <section className="stack"><h2>From earlier today</h2><EntryRows entries={missed} /></section>}
       {anyTime(mine).length > 0 && <section className="stack"><h2>Yours, any time</h2><EntryRows entries={anyTime(mine)} /></section>}
       {anyTime(others).length > 0 && <section className="stack"><h2>Everyone else, any time</h2><EntryRows entries={anyTime(others)} /></section>}
+      </div>
       {!mine.length && !others.length && !late.length && <p className="lead">Nothing is planned for today. Use “Add anything”, or tap an hour below.</p>}
       <ByTheHour today={today} />
     </div>
@@ -105,13 +103,14 @@ export function ChildToday() {
   const { state, today, mine, late, asks } = useDay();
   const { act } = useStore();
   const { toggle, open } = useEntryActions();
-  const jobs = [...late.filter((e) => e.type === 'item' && !isOpen(e.item)), ...mine];
+  const jobs = [...late.filter((e) => e.type === 'item' && !isOpen(e.item)), ...mine.filter((e) => e.type === 'item')];
+  const notes = mine.filter((e) => e.type === 'note');
   const left = jobs.filter(isToDo).length;
   const tomorrow = entriesOn(state, addDays(today, 1)).filter((e) => e.type === 'item' && isMine(e.item, state.me));
   const help = state.items.filter((i) => i.kind === 'chore' && isOpen(i) && !i.done && !i.repeat && (!i.date || i.date <= addDays(today, 6)) && !i.people.some((p) => p.id === state.me.id)).slice(0, 4);
   return (
     <div className="stack wide">
-      <Header today={today} title={left ? `Hi ${state.me.name}, ${left} to do` : `All done, ${state.me.name}!`} />
+      <PageTitle above={longDay(today)} title={left ? `Hi ${state.me.name}, ${left} to do` : `All done, ${state.me.name}!`} />
       {asks.map((i) => <AskCard key={i.id} item={i} today={today} />)}
       {jobs.length > 0 && (
         <section className="stack"><h2>Today</h2>
@@ -123,6 +122,7 @@ export function ChildToday() {
           ))}
         </section>
       )}
+      {notes.length > 0 && <section className="stack"><h2>Notes for today</h2><EntryRows entries={notes} /></section>}
       {tomorrow.length > 0 && <section className="stack"><h2>Tomorrow</h2><ul className="card" style={{ padding: '6px 16px' }}>{tomorrow.map((e) => <li key={e.key} className="row" style={{ minHeight: 48 }}><time style={{ width: 52 }}>{e.start}</time><strong>{e.title}</strong></li>)}</ul></section>}
       {help.length > 0 && <section className="stack"><h2>Want to help?</h2>{help.map((i) => (
         <div className="waiting row" key={i.id}><span className="grow" style={{ fontSize: 17, fontWeight: 550 }}>{i.title}</span>

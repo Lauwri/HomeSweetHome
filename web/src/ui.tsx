@@ -1,8 +1,10 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
-import { addDays } from '../../shared/calendar.ts';
+import { createContext, useContext, useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { addDays, addMinutes, lengthOf } from '../../shared/calendar.ts';
 import type { Item, Member } from '../../shared/types.ts';
-import { relativeDay } from './format.ts';
+import { duration, relativeDay, timeRange } from './format.ts';
+import { useWide } from './hooks.ts';
 import { EVERYONE, involved } from './model.ts';
+import { openLayer } from './router.ts';
 import { useStore } from './store.tsx';
 
 const PATHS = {
@@ -37,8 +39,9 @@ export function IconButton({ icon, label, onClick, bare }: { icon: IconName; lab
   return <button type="button" className={`icon-btn${bare ? ' bare' : ''}`} aria-label={label} onClick={onClick}><Icon name={icon} /></button>;
 }
 
-export function Chip({ on, onClick, children }: { on: boolean; onClick: () => void; children: ReactNode }) {
-  return <button type="button" className="chip" aria-pressed={on} onClick={onClick}>{children}</button>;
+/** `dot` is the colour of the person it stands for. */
+export function Chip({ on, onClick, children, dot }: { on: boolean; onClick: () => void; children: ReactNode; dot?: string }) {
+  return <button type="button" className="chip" aria-pressed={on} onClick={onClick}>{dot && <span className="dot" style={{ background: dot }} />}{children}</button>;
 }
 
 export function Chips<T>({ legend, options, value, onChange }: { legend: string; options: [T, string][]; value: T; onChange: (value: T) => void }) {
@@ -50,9 +53,9 @@ export function Chips<T>({ legend, options, value, onChange }: { legend: string;
   );
 }
 
-export function Segments<T extends string>({ label, options, value, onChange }: { label: string; options: [T, string][]; value: T; onChange: (value: T) => void }) {
+export function Segments<T extends string>({ label, options, value, onChange, fit }: { label: string; options: [T, string][]; value: T; onChange: (value: T) => void; /** Longer words get more room. */ fit?: boolean }) {
   return (
-    <div className="seg" role="group" aria-label={label}>
+    <div className={`seg${fit ? ' fit' : ''}`} role="group" aria-label={label}>
       {options.map(([v, text]) => <button key={v} type="button" aria-pressed={v === value} onClick={() => onChange(v)}>{text}</button>)}
     </div>
   );
@@ -85,20 +88,94 @@ export function Avatars({ item, members }: { item: Item; members: Member[] }) {
   );
 }
 
-export function Sheet({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
+/** The household and its people. On a wide screen the way there is in the side menu instead. */
+export function PageTitle({ title, above, children }: { title: string; above?: string; children?: ReactNode }) {
+  const { setSheet } = useStore();
+  const wide = useWide();
+  return (
+    <header className="row between">
+      <div>{above && <p className="small">{above}</p>}<h1>{title}</h1></div>
+      <div className="row">{children}{!wide && <IconButton icon="people" label="Household and people" onClick={() => setSheet({ type: 'household' })} />}</div>
+    </header>
+  );
+}
+
+/** Steps through weeks or months. `back` returns to the current one. */
+export function PeriodNav({ unit, label, onStep, back }: { unit: 'week' | 'month'; label: string; onStep: (n: number) => void; back?: () => void }) {
+  return (
+    <div className="row between">
+      <IconButton icon="left" label={`Previous ${unit}`} onClick={() => onStep(-1)} />
+      <div className="period"><h2>{label}</h2>{back && <button type="button" className="link" onClick={back}>Back to this {unit}</button>}</div>
+      <IconButton icon="right" label={`Next ${unit}`} onClick={() => onStep(1)} />
+    </div>
+  );
+}
+
+export function ToastText({ inSheet }: { inSheet?: boolean }) {
+  const { toast } = useStore();
+  return <div className={`toast${inSheet ? ' in-sheet' : ''}`} role="status">{toast && <><span className="grow">{toast.text}</span>{toast.undo && <button type="button" onClick={toast.undo}>Undo</button>}</>}</div>;
+}
+
+const Busy = createContext(false);
+
+/** A form that is sent once, however many times its button is tapped while it is on its way. */
+export function Form({ onSubmit, className = 'stack wide', children }: { onSubmit: () => Promise<unknown> | void; className?: string; children: ReactNode }) {
+  const [busy, setBusy] = useState(false);
+  const running = useRef(false);
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (running.current) return;
+    running.current = true;
+    setBusy(true);
+    try { await onSubmit(); } finally { running.current = false; setBusy(false); }
+  };
+  return <Busy value={busy}><form className={className} aria-busy={busy} onSubmit={(e) => void submit(e)}>{children}</form></Busy>;
+}
+export function Submit({ children, className = 'btn', disabled }: { children: ReactNode; className?: string; disabled?: boolean }) {
+  return <button className={className} disabled={useContext(Busy) || disabled}>{children}</button>;
+}
+/** The main button of a sheet, which stays in view however long the form is. `aside` goes beside it. */
+export function Foot({ label, disabled, aside }: { label: string; disabled?: boolean; aside?: ReactNode }) {
+  return <div className="foot">{aside}<Submit className="btn big grow" disabled={disabled}>{label}</Submit></div>;
+}
+
+/** `dirty` says if closing would lose something. Without it, anything typed counts. */
+export function Sheet({ title, onClose, dirty, children }: { title: string; onClose: () => void; dirty?: boolean; children: ReactNode }) {
   const ref = useRef<HTMLDialogElement>(null);
   const id = useId();
-  const { toast, say } = useStore(); // The one on the page is covered while a sheet is open.
+  const { say } = useStore();
+  const [typed, setTyped] = useState(false);
+  const [asking, setAsking] = useState(false);
+  const pressedOutside = useRef(false);
+  /** Closes, or asks first when something would be lost. */
+  const leave = () => {
+    if (dirty ?? typed) { setAsking(true); return false; }
+    onClose();
+    return true;
+  };
+  const latest = useRef(leave);
+  latest.current = leave;
   useEffect(() => {
     ref.current?.showModal();
+    // showModal moves to the first button, so the field to start with is marked.
+    ref.current?.querySelector<HTMLElement>('[data-start]')?.focus();
     say(''); // An older message would cover part of the form.
+    return openLayer(() => latest.current());
   }, [say]);
   return (
-    <dialog ref={ref} aria-labelledby={id} onClose={onClose} onClick={(e) => { if (e.target === ref.current && !inside(ref.current, e)) onClose(); }}>
+    <dialog ref={ref} aria-labelledby={id} onClose={onClose} onInput={() => setTyped(true)} onCancel={(e) => { e.preventDefault(); leave(); }}
+      onPointerDown={(e) => { pressedOutside.current = e.target === ref.current && !inside(ref.current, e); }}
+      onClick={(e) => { if (pressedOutside.current && e.target === ref.current && !inside(ref.current, e)) leave(); }}>
       <div className="stack wide">
-        <div className="row between"><h2 id={id}>{title}</h2><IconButton icon="close" label="Close" onClick={onClose} bare /></div>
+        <div className="row between"><h2 id={id}>{title}</h2><IconButton icon="close" label="Close" onClick={leave} bare /></div>
         {children}
-        {toast && <p className="toast in-sheet" role="status">{toast}</p>}
+        <ToastText inSheet />
+        {asking && (
+          <div className="foot ask-leave" role="alertdialog" aria-label="Unsaved changes">
+            <p>Throw away what you have not saved?</p>
+            <div className="two"><button type="button" className="btn" autoFocus onClick={() => setAsking(false)}>Keep editing</button><button type="button" className="btn plain" onClick={onClose}>Throw away</button></div>
+          </div>
+        )}
       </div>
     </dialog>
   );
@@ -109,32 +186,63 @@ function inside(el: HTMLElement, e: { clientX: number; clientY: number }) {
   return e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom;
 }
 
+/** A row that shows its value and opens to change it. */
+export function Fold({ label, value, children }: { label: string; value: string; children: ReactNode }) {
+  return (
+    <details onToggle={(e) => { if (e.currentTarget.open) e.currentTarget.scrollIntoView({ block: 'nearest' }); }}>
+      <summary><span className="grow">{label}</span><span>{value}</span><Icon name="right" size={18} /></summary>
+      {children}
+    </details>
+  );
+}
+export function FoldChips<T>({ label, options, value, onChange }: { label: string; options: [T, string][]; value: T; onChange: (value: T) => void }) {
+  return (
+    <Fold label={label} value={options.find(([v]) => v === value)?.[1] ?? ''}>
+      <div className="chips" role="group" aria-label={label}>{options.map(([v, text]) => <Chip key={text} on={v === value} onClick={() => onChange(v)}>{text}</Chip>)}</div>
+    </Fold>
+  );
+}
+
 export function DateField({ legend, value, onChange, today, none }: { legend: string; value: string | null; onChange: (date: string | null) => void; today: string; none: string }) {
-  const days = Array.from({ length: 7 }, (_, i) => addDays(today, i));
+  const [picking, setPicking] = useState(false);
+  const input = useRef<HTMLInputElement>(null);
+  const tomorrow = addDays(today, 1);
+  const other = value !== null && value !== today && value !== tomorrow;
+  const choose = (date: string | null) => { setPicking(false); onChange(date); };
+  useEffect(() => {
+    if (!picking) return;
+    input.current?.focus();
+    try { input.current?.showPicker(); } catch { /* Not every browser can open it, and the field is there to type in. */ }
+  }, [picking]);
   return (
     <fieldset>
       <legend>{legend}</legend>
-      <div className="chips">
-        <Chip on={value === null} onClick={() => onChange(null)}>{none}</Chip>
-        {days.map((d) => <Chip key={d} on={value === d} onClick={() => onChange(d)}>{relativeDay(d, today)}</Chip>)}
-        <input className="input" type="date" aria-label="Another day" value={value ?? ''} onChange={(e) => onChange(e.target.value || null)} />
+      <div className="chips days">
+        <Chip on={value === today} onClick={() => choose(today)}>Today</Chip>
+        <Chip on={value === tomorrow} onClick={() => choose(tomorrow)}>Tomorrow</Chip>
+        <Chip on={other} onClick={() => setPicking(true)}>{other ? relativeDay(value, today) : 'Other day'}</Chip>
+        <Chip on={value === null} onClick={() => choose(null)}>{none}</Chip>
+        {picking && <input ref={input} className="input" type="date" aria-label="Another day" value={value ?? ''} onChange={(e) => { if (e.target.value) onChange(e.target.value); }} />}
       </div>
     </fieldset>
   );
 }
 
-export function TimeFields({ start, end, onChange }: { start: string | null; end: string | null; onChange: (start: string | null, end: string | null) => void }) {
-  const early = start && end && end <= start;
+export function TimeFold({ start, end, onChange }: { start: string | null; end: string | null; onChange: (start: string | null, end: string | null) => void }) {
+  const length = start && end ? lengthOf(start, end) : 0;
+  const value = start ? [timeRange(start, length ? end : null), length && duration(length)].filter(Boolean).join(', ') : 'None';
+  // The length stays when the start moves.
+  const move = (to: string | null) => onChange(to, to && length ? addMinutes(to, length) : end);
   return (
-    <fieldset>
-      <legend>Time, if it has one</legend>
-      <div className="row" style={{ alignItems: 'flex-end' }}>
-        <label className="grow small">Starts<input className="input" type="time" value={start ?? ''} onChange={(e) => onChange(e.target.value || null, e.target.value ? end : null)} /></label>
-        <label className="grow small">Ends<input className="input" type="time" value={end ?? ''} disabled={!start} onChange={(e) => onChange(start, e.target.value || null)} /></label>
-        {start && <button type="button" className="btn soft" style={{ minHeight: 50 }} onClick={() => onChange(null, null)}>Clear</button>}
+    <Fold label="Time" value={value}>
+      <div className="two">
+        <label className="small">Starts<input className="input" type="time" value={start ?? ''} onChange={(e) => move(e.target.value || null)} /></label>
+        <label className="small">Ends<input className="input" type="time" value={end ?? ''} disabled={!start} onChange={(e) => onChange(start, e.target.value || null)} /></label>
       </div>
-      {early && <p className="error small" role="alert">The end is before the start, so only the start is saved.</p>}
-    </fieldset>
+      {start && end && end < start && <p className="small" role="status">Ends the next day.</p>}
+      {start && end === start && <p className="error small" role="alert">The end is the same as the start, so only the start is saved.</p>}
+      {start ? <button type="button" className="link" onClick={() => onChange(null, null)}>Clear the time</button> : <p className="small">Choose a start first.</p>}
+    </Fold>
   );
 }
 

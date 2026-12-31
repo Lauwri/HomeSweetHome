@@ -5,12 +5,15 @@ import { go, usePath } from './router.ts';
 import { Food } from './screens/Food.tsx';
 import { Money } from './screens/Money.tsx';
 import { Notes } from './screens/Notes.tsx';
-import { Plan } from './screens/Plan.tsx';
+import { Plan, planDate } from './screens/Plan.tsx';
 import { ChildToday, Today } from './screens/Today.tsx';
 import { Account, Join, PeopleStep, Setup, SignInLink } from './screens/Welcome.tsx';
+import { localDate } from '../../shared/calendar.ts';
+import { useWide } from './hooks.ts';
+import { Loading } from './Loading.tsx';
 import { Sheets } from './sheets.tsx';
-import { StoreProvider, useStore } from './store.tsx';
-import { Icon, type IconName } from './ui.tsx';
+import { StoreProvider, useStore, type NewItem } from './store.tsx';
+import { Icon, ToastText, type IconName } from './ui.tsx';
 
 export function App() {
   const path = usePath();
@@ -24,7 +27,7 @@ export function App() {
   const enter = useCallback(async (to = '/') => { await load(); go(to, true); }, [load]);
   const signedOut = useCallback(() => { setMe(null); go('/', true); }, []);
 
-  if (me === undefined) return error ? <main className="welcome"><p role="alert">{error}</p><button className="btn big" onClick={() => void load()}>Try again</button></main> : null;
+  if (me === undefined) return error ? <main className="welcome"><p role="alert">{error}</p><button className="btn big" onClick={() => void load()}>Try again</button></main> : <Loading />;
   if (path === '/signin') return <SignInLink onDone={enter} />;
   if (path === '/join') return <Join me={me} onDone={enter} />;
   if (!me) return <Account />;
@@ -39,27 +42,39 @@ export function App() {
 const TABS: [string, IconName, string][] = [['/', 'today', 'Today'], ['/plan', 'plan', 'Plan'], ['/food', 'food', 'Food'], ['/money', 'money', 'Money'], ['/notes', 'notes', 'Notes']];
 
 function Shell({ path }: { path: string }) {
-  const { state, toast, setSheet } = useStore();
+  const { state, setSheet } = useStore();
+  const wide = useWide();
   const child = state.me.role === 'child';
   const tabs = TABS.filter(([to]) => !(child && to === '/money'));
   const tab = tabs.find(([to]) => to !== '/' && path.startsWith(to))?.[0] ?? '/';
   const listId = Number(path.match(/^\/notes\/(\d+)$/)?.[1]) || undefined;
+  // What is being looked at is the best guess for what gets added. On a wide screen no single day of the calendar is picked.
+  const preset = (): NewItem => {
+    switch (tab) {
+      case '/plan': return { date: wide || path.startsWith('/plan/backlog') ? null : planDate(path) ?? localDate() };
+      case '/food': return { date: null, kind: 'shopping' };
+      case '/money': return { date: null, kind: 'expense', split: path === '/money/split' };
+      case '/notes': return { date: null, kind: 'note', listId };
+      default: return {};
+    }
+  };
   return (
     <div className="shell">
       <main className={`main${tab === '/plan' || (tab === '/' && !child) ? ' full' : ''}`} key={tab}>
         {tab === '/plan' ? <Plan path={path} /> : tab === '/food' ? <Food path={path} /> : tab === '/money' ? <Money path={path} /> : tab === '/notes' ? <Notes path={path} /> : child ? <ChildToday /> : <Today />}
       </main>
       <div className="dock">
-        <button type="button" className="add" onClick={() => setSheet({ type: 'add', preset: { date: tab === '/' ? undefined : null, ...(tab === '/notes' && { kind: 'note', listId }), ...(tab === '/food' && { kind: 'shopping' }) } })}>
+        <button type="button" className="add" onClick={() => setSheet({ type: 'add', preset: preset() })}>
           Add anything<span><Icon name="plus" weight={2.5} /></span>
         </button>
         <nav className="nav" aria-label="Main">
           {tabs.map(([to, icon, label]) => (
             <button key={to} type="button" aria-current={tab === to ? 'page' : undefined} onClick={() => go(to)}><Icon name={icon} size={24} />{label}</button>
           ))}
+          {wide && <button type="button" onClick={() => setSheet({ type: 'household' })}><Icon name="people" size={24} />Household</button>}
         </nav>
       </div>
-      <p className="toast" role="status">{toast}</p>
+      <ToastText />
       <Sheets />
     </div>
   );

@@ -23,10 +23,13 @@ const server = serve({ fetch: app.fetch, port: PORT });
 const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH, channel: process.env.CHROMIUM_PATH ? undefined : 'chromium' });
 
 const phone: BrowserContextOptions = { viewport: { width: 390, height: 844 }, locale: 'en-GB' };
+const today = localDate();
 const problems: string[] = [];
 async function open(options: BrowserContextOptions = phone) {
   const context = await browser.newContext(options);
   const page = await context.newPage();
+  // Always nine in the morning, because the timeline begins around now.
+  await page.clock.install({ time: new Date(`${today}T09:00:00`) });
   page.setDefaultTimeout(5000);
   page.on('pageerror', (e) => problems.push(e.message));
   page.on('console', (m) => { if (m.type() === 'error') problems.push(m.text()); });
@@ -40,7 +43,6 @@ const shot = async (page: Page, name: string) => {
 const button = (page: Page, name: string | RegExp, exact = true) => page.getByRole('button', { name, exact });
 const mailedLink = () => lastMail.match(/http\S+/)![0];
 const step = (name: string) => console.log(`✓ ${name}`);
-const today = localDate();
 
 try {
   // --- signing up
@@ -59,15 +61,14 @@ try {
   step('signed up and started a household');
 
   // --- people
-  for (const name of ['Ben', 'Kim']) {
+  for (const [name, role] of [['Ben', 'Adult'], ['Kim', 'Child']] as const) {
     await ann.getByLabel('Add a person').fill(name);
     await button(ann, 'Add').click();
-    await ann.getByText(name, { exact: true }).waitFor();
+    await ann.getByText('Choose Adult or Child first').waitFor();
+    await button(ann, role).click();
+    await button(ann, 'Add').click();
+    await ann.getByText(`${role}, not joined yet`).waitFor();
   }
-  await button(ann, 'Edit').nth(1).click();
-  await button(ann, 'Child').click();
-  await ann.getByText('Child, not joined yet').waitFor();
-  await button(ann, 'Edit').nth(1).click();
   const links: string[] = [];
   for (const i of [0, 1]) {
     await button(ann, 'Invite').nth(i).click();
@@ -92,21 +93,67 @@ try {
   step('invited an adult by email and a child by link');
 
   // --- adding things
+  /** Opens one of the folded rows of a form. */
+  const unfold = (page: Page, label: string) => page.locator('summary', { hasText: label }).click();
   const add = async (page: Page, title: string, taps: string[] = [], times?: [string, string?]) => {
     await button(page, 'Add anything').click();
     await page.getByLabel('What is it?').fill(title);
-    for (const tap of taps) await page.getByRole('dialog').getByRole('button', { name: tap, exact: true }).click();
-    if (times) { await page.getByLabel('Starts').fill(times[0]); if (times[1]) await page.getByLabel('Ends').fill(times[1]); }
+    for (const tap of taps) {
+      const row = { 'Every day': 'Repeats', 'Adults only': 'Who can take it' }[tap];
+      if (row) await unfold(page, row);
+      await page.getByRole('dialog').getByRole('button', { name: tap, exact: true }).click();
+    }
+    if (times) { await unfold(page, 'Time'); await page.getByLabel('Starts').fill(times[0]); if (times[1]) await page.getByLabel('Ends').fill(times[1]); }
     await page.getByRole('dialog').getByRole('button', { name: 'Add', exact: true }).click();
     await page.getByRole('dialog').waitFor({ state: 'detached' });
   };
-  await add(ann, 'Empty the dishwasher', ['Me', 'More options', 'Every day', '10 min'], ['18:00']);
+  await add(ann, 'Empty the dishwasher', ['Me', 'Every day'], ['18:00']);
   await add(ann, 'Paint the hallway', ['Me', 'Ben', 'Kim'], ['10:00', '12:00']);
   await add(ann, 'Swimming', ['Event', 'Kim'], ['11:00', '12:00']);
-  await add(ann, 'Clean the oven', ['Someday', 'More options', '45 min', 'Adults only']);
+  await add(ann, 'Clean the oven', ['Someday', 'Adults only']);
   await add(ann, 'Tidy the board games', ['Someday']);
   await shot(ann, '04-today');
   step('added chores and events');
+
+  // --- the form itself
+  const dialog = ann.getByRole('dialog');
+  await button(ann, 'Add anything').click();
+  await ann.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'What is it?');
+  for (const row of ['Time', 'Repeats', 'Who can take it']) await unfold(ann, row);
+  const [send, sheet] = [await dialog.getByRole('button', { name: 'Add', exact: true }).boundingBox(), await dialog.boundingBox()];
+  assert.ok(send!.y + send!.height <= sheet!.y + sheet!.height, 'Add is out of view with everything open');
+  await shot(ann, '04b-add-all-open');
+  await ann.getByLabel('Starts').fill('22:00');
+  await ann.getByLabel('Ends').fill('01:00');
+  await dialog.getByText('22:00 to 01:00, 3 h').waitFor();
+  await ann.getByLabel('Starts').fill('20:00');
+  await dialog.getByText('20:00 to 23:00, 3 h').waitFor();
+  await ann.getByLabel('What is it?').fill('Twice');
+  await ann.mouse.click(200, 10);
+  await button(ann, 'Keep editing').click();
+  await ann.goBack();
+  await shot(ann, '04c-throw-away');
+  await button(ann, 'Keep editing').click();
+  assert.equal(await ann.getByLabel('What is it?').inputValue(), 'Twice', 'going back lost what was typed');
+  await ann.route('**/api/items', async (route) => { await new Promise((done) => setTimeout(done, 300)); await route.continue(); });
+  await dialog.getByRole('button', { name: 'Add', exact: true }).dblclick();
+  await dialog.waitFor({ state: 'detached' });
+  await ann.unroute('**/api/items');
+  assert.equal(await ann.locator('.block', { hasText: 'Twice' }).count(), 1, 'a double tap added it twice');
+  await ann.locator('.block', { hasText: 'Twice' }).getByRole('button', { name: /^Twice/ }).click();
+  await button(ann, 'Delete').click();
+  await button(ann, 'Really delete?').click();
+  await button(ann, 'Undo').click();
+  await ann.locator('.block', { hasText: 'Twice' }).waitFor();
+  await ann.locator('.block', { hasText: 'Twice' }).getByRole('button', { name: /^Twice/ }).click();
+  await ann.goBack();
+  await dialog.waitFor({ state: 'detached' });
+  assert.equal(new URL(ann.url()).pathname, '/', 'going back with a sheet open left the page');
+  await ann.locator('.block', { hasText: 'Twice' }).getByRole('button', { name: /^Twice/ }).click();
+  await button(ann, 'Delete').click();
+  await button(ann, 'Really delete?').click();
+  await ann.locator('.block', { hasText: 'Twice' }).waitFor({ state: 'detached' });
+  step('the form keeps its button in view, what was typed, and one of each');
 
   // --- asking, live on the other screens
   await ben.getByText('Ann asks you:').waitFor();
@@ -141,6 +188,7 @@ try {
   }
   await ann.getByText('Order the cake').click();
   await ann.getByRole('dialog').getByRole('button', { name: 'Today', exact: true }).click();
+  await unfold(ann, 'Time');
   await ann.getByLabel('Starts').fill('10:30');
   await button(ann, 'Urgent').click();
   await shot(ann, '07-note');
@@ -177,6 +225,9 @@ try {
   assert.equal(await button(ann, 'Day').count(), 0, 'the calendar still has a Day view');
   await button(ann, 'Week').click();
   await ann.getByText('Order the cake').waitFor();
+  await button(ann, 'Add anything').click();
+  assert.equal(await dialog.getByRole('button', { name: 'Today', exact: true }).getAttribute('aria-pressed'), 'true', 'adding ignores the day that is picked');
+  await button(ann, 'Close').click();
   await shot(ann, '12-week');
   await button(ann, 'Add to Today').waitFor();
   await button(ann, 'Month').click();
@@ -195,6 +246,7 @@ try {
   await ben.getByRole('region', { name: longDay(today) }).getByRole('button', { name: 'Put it here' }).click();
   await ben.locator('.pill', { hasText: 'Clean the oven' }).click();
   await ben.getByRole('dialog').getByRole('button', { name: 'Me', exact: true }).click();
+  await unfold(ben, 'Time');
   await ben.getByLabel('Starts').fill('16:00');
   await button(ben, 'Save').click();
   await ben.getByRole('navigation').getByRole('button', { name: 'Today' }).click();
@@ -204,7 +256,11 @@ try {
   await shot(ben, '16-today-desktop');
   await button(ben, 'Plan').click();
   await button(ben, 'Month').click();
-  await ben.locator('.big-month').getByText('Clean the oven').waitFor();
+  // Only four fit, and what is done gives way to what is not. Planning it was checked in the week above.
+  await ben.locator('.big-month').getByText('Order the cake').waitFor();
+  assert.equal(await ben.locator('.big-month').getByText('Clean the oven').count(), 0, 'something done takes the place of something to do');
+  await button(ben, `Add something on ${longDay(today)}`).click();
+  await button(ben, 'Close').click();
   await shot(ben, '17-month-desktop');
   step('planned something from the backlog on a computer');
 
@@ -242,6 +298,9 @@ try {
   await button(ann, 'Shopping, 3').click();
   await button(ann, 'Mark Potatoes done').click();
   await ann.locator('.done', { hasText: 'Potatoes' }).waitFor();
+  await button(ann, 'Clear 1 ticked').click();
+  await button(ann, 'Undo').click();
+  await ann.locator('.done', { hasText: 'Potatoes' }).waitFor();
   await shot(ann, '20-shopping');
   step('planned a meal, sent it to the shopping list and shopped together');
 
@@ -255,20 +314,20 @@ try {
   await ann.getByLabel('Euros a month for Home').fill('900,00');
   await button(ann, 'Save').click();
   await ann.getByText('€1,600.00 left').waitFor();
-  await button(ann, 'Add an expense').click();
-  await ann.getByLabel('Amount in euros').fill('1,2,3');
+  await button(ann, 'Add anything').click(); // On Money this starts with an expense.
   await ann.getByLabel('What was it?').fill('Corner Market');
-  await button(ann, 'Save').click();
+  await ann.getByLabel('Amount in euros').fill('1,2,3');
+  await button(ann, 'Add').click();
   await ann.getByText('Write the amount as').waitFor();
   await ann.getByLabel('Amount in euros').fill('22,75');
-  await button(ann, 'Save').click();
+  await button(ann, 'Add').click();
   await ann.getByText('€1,577.25 left').waitFor();
   await button(ann, 'Add a bill').click();
   await ann.getByLabel('What is it for?').fill('Electricity');
   await ann.getByLabel('Amount in euros').fill('84.20');
   await button(ann, 'Every month').click();
   await shot(ann, '21-bill');
-  await button(ann, 'Save').click();
+  await button(ann, 'Add').click();
   await ann.getByText('Due today, every month').waitFor();
   await button(ann, 'Today').click();
   await ann.getByText('Bill due today').waitFor();
@@ -278,13 +337,17 @@ try {
   await button(ann, 'Money').click();
   await button(ann, 'Mark Electricity paid').click();
   await ann.getByText('€1,493.05 left').waitFor();
+  await button(ann, 'Undo').click();
+  await ann.getByText('€1,577.25 left').waitFor();
+  await button(ann, 'Mark Electricity paid').click();
+  await ann.getByText('€1,493.05 left').waitFor();
   await shot(ann, '23-budget');
   await button(ann, 'Split costs').click();
   await button(ann, 'Add a split cost').click();
   await ann.getByLabel('Amount in euros').fill('64');
   await ann.getByLabel('What was it?').fill('Birthday gift');
   await shot(ann, '24-split-cost');
-  await button(ann, 'Save').click();
+  await button(ann, 'Add').click();
   await ann.getByText('You are owed €32.00').waitFor();
   await shot(ann, '25-split');
   await button(ben, 'Money').click();

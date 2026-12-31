@@ -1,4 +1,4 @@
-import { useState, type CSSProperties } from 'react';
+import { useRef, useState, type CSSProperties } from 'react';
 import { addDays, dayOfMonth, entriesOn, monthGrid, weekStart, type Entry } from '../../../shared/calendar.ts';
 import { api } from '../api.ts';
 import { dayAndMonth, dayName, longDay } from '../format.ts';
@@ -14,6 +14,7 @@ export function Planner({ view, date, today }: { view: Exclude<View, 'backlog'>;
   const { state, act, setSheet } = useStore();
   const [pickedId, setPicked] = useState<number | null>(null);
   const [person, setPerson] = useState<number | null>(null);
+  const calendar = useRef<HTMLDivElement>(null);
   const backlog = backlogOf(state);
   const picked = backlog.find((i) => i.id === pickedId);
   const dinnerOn = (d: string) => state.meals.find((m) => m.date === d)?.title;
@@ -26,7 +27,7 @@ export function Planner({ view, date, today }: { view: Exclude<View, 'backlog'>;
   };
 
   return (
-    <div className="stack wide">
+    <div className="stack wide planner-page" ref={calendar}>
       <header className="row wrap" style={{ gap: 12 }}>
         <IconButton icon="left" label={`Previous ${view}`} onClick={() => move(step(view, date, -1))} />
         <IconButton icon="right" label={`Next ${view}`} onClick={() => move(step(view, date, 1))} />
@@ -58,13 +59,15 @@ export function Planner({ view, date, today }: { view: Exclude<View, 'backlog'>;
             <div className="big-month">
               {monthGrid(date).slice(0, 7).map((d) => <span key={d} aria-hidden="true">{dayName(d)}</span>)}
               {monthGrid(date).map((d) => {
-                const entries = shown(d);
+                // Only a few fit, so what is still to do goes first.
+                const entries = shown(d).sort((a, b) => +a.done - +b.done);
                 return (
                   <section key={d} aria-label={longDay(d)} className={d === today ? 'today' : d.slice(0, 7) !== date.slice(0, 7) ? 'outside' : ''}>
-                    <h3><button type="button" aria-label={`Open the week of ${longDay(d)}`} onClick={() => go(planPath('week', d))}>{dayOfMonth(d)}</button></h3>
+                    <button type="button" className="whole-day" aria-label={picked ? `Put it on ${longDay(d)}` : `Add something on ${longDay(d)}`} onClick={() => (picked ? place(d) : setSheet({ type: 'add', preset: { date: d } }))} />
+                    <h2><button type="button" aria-label={`Open the week of ${longDay(d)}`} onClick={() => go(planPath('week', d))}>{dayOfMonth(d)}</button></h2>
                     {entries.slice(0, 4).map((e) => <Pill key={e.key} entry={e} mini />)}
                     {entries.length > 4 && <button type="button" className="small" onClick={() => go(planPath('week', d))}>{entries.length - 4} more</button>}
-                    {picked && <button type="button" className="drop" aria-label={`Put it on ${longDay(d)}`} onClick={() => place(d)}>Put it here</button>}
+                    {picked && <span className="drop" aria-hidden="true">Put it here</span>}
                   </section>
                 );
               })}
@@ -76,7 +79,11 @@ export function Planner({ view, date, today }: { view: Exclude<View, 'backlog'>;
           {!backlog.length && <p className="small">Anything you add without a day waits here.</p>}
           {backlog.map((i) => (
             <div key={i.id} className="stack" style={{ gap: 4 }}>
-              <button type="button" className="card" aria-pressed={pickedId === i.id} onClick={() => setPicked(pickedId === i.id ? null : i.id)}>
+              <button type="button" className="card" aria-pressed={pickedId === i.id} onClick={() => {
+                setPicked(pickedId === i.id ? null : i.id);
+                // On a smaller screen the days are above the backlog.
+                if (pickedId !== i.id) calendar.current?.scrollIntoView({ block: 'nearest' });
+              }}>
                 <strong>{i.title}</strong><span className="small">{[whoLabel(i, state.members), itemMeta(i, state.me)].filter(Boolean).join(', ')}</span>
               </button>
               {pickedId === i.id && <button type="button" className="btn soft" onClick={() => setSheet({ type: 'item', item: i, date: null })}>Open</button>}
