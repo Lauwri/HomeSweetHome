@@ -9,10 +9,7 @@ import { Avatars, Icon, Tick } from '../ui.tsx';
 export function useEntryActions() {
   const { act, setSheet } = useStore();
   return {
-    toggle: (e: Entry) => {
-      const set = (done: boolean) => (e.type === 'item' ? api('PUT', `/items/${e.item.id}/done`, { done, date: e.date || null }) : api('PATCH', `/notes/${e.note.id}`, { done }));
-      void (e.done ? act(() => set(false)) : act(() => set(true), `${e.title} is done.`, () => set(false)));
-    },
+    toggle: (e: Entry) => void act(() => (e.type === 'item' ? api('PUT', `/items/${e.item.id}/done`, { done: !e.done, date: e.date || null }) : api('PATCH', `/notes/${e.note.id}`, { done: !e.done }))),
     open: (e: Entry) => setSheet(e.type === 'item' ? { type: 'item', item: e.item, date: e.date || null } : { type: 'note', note: e.note }),
   };
 }

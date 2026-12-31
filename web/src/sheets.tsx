@@ -115,8 +115,7 @@ function ItemSheet({ item: opened, date, close }: { item: Item; date: string | n
   const adult = me.role === 'adult';
   const canEdit = adult || item.createdBy === me.id || involved(item).includes(me.id) || (item.kind === 'chore' && !item.everyone && !involved(item).length);
   const done = item.repeat ? !!date && state.ticks.includes(`${item.id}:${date}`) : item.done;
-  const run = async (change: () => Promise<unknown>, message?: string, undo?: () => Promise<unknown>) => { if (await act(change, message, undo)) close(); };
-  const setDone = (to: boolean) => api('PUT', `/items/${item.id}/done`, { done: to, date });
+  const run = async (change: () => Promise<unknown>, message?: string) => { if (await act(change, message)) close(); };
 
   const save = () => {
     if (!Object.keys(changes).length) return close();
@@ -128,7 +127,7 @@ function ItemSheet({ item: opened, date, close }: { item: Item; date: string | n
     <Sheet title={item.kind === 'chore' ? 'Chore' : 'Event'} onClose={close} dirty={Object.keys(changes).length > 0}>
       {asksMe(item, me) && <AskCard item={item} today={today} onAnswered={close} />}
       {item.kind === 'chore' && (canEdit || item.everyone) && (
-        <button type="button" className={`btn big${done ? ' soft' : ''}`} onClick={() => void (done ? run(() => setDone(false)) : run(() => setDone(true), `${item.title} is done.`, () => setDone(false)))}>
+        <button type="button" className={`btn big${done ? ' soft' : ''}`} onClick={() => void run(() => api('PUT', `/items/${item.id}/done`, { done: !done, date }))}>
           {done ? 'Not done after all' : item.repeat && date && date !== today ? `Mark done for ${longDay(date)}` : 'Mark done'}
         </button>
       )}

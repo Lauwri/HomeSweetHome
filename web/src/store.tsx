@@ -18,9 +18,9 @@ interface Store {
   say: (text: string) => void;
   /**
    * Runs a change, fetches the result, and shows `message` or what went wrong. Resolves to false if it failed.
-   * The message offers Undo when `undo` is given, or when the server says how to take the change back.
+   * The message offers Undo when the server says how to bring back what was deleted.
    */
-  act: (change: () => Promise<unknown>, message?: string, undo?: () => Promise<unknown>) => Promise<boolean>;
+  act: (change: () => Promise<unknown>, message?: string) => Promise<boolean>;
 }
 const Context = createContext<Store | null>(null);
 
@@ -68,12 +68,11 @@ export function StoreProvider({ onSignedOut, children }: { onSignedOut: () => vo
     return () => { events.close(); document.removeEventListener('visibilitychange', back); };
   }, [refresh]);
 
-  const act: Store['act'] = useCallback(async (change: () => Promise<unknown>, message?: string, undo?: () => Promise<unknown>) => {
+  const act: Store['act'] = useCallback(async (change: () => Promise<unknown>, message?: string) => {
     try {
       const token = (await change() as { undo?: string } | undefined)?.undo;
       await refresh();
-      const back = undo ?? (token ? () => api('POST', `/undo/${token}`) : undefined);
-      if (message) show({ text: message, undo: back && (() => void act(back, 'Undone.')) });
+      if (message) show({ text: message, undo: token ? () => void act(() => api('POST', `/undo/${token}`), 'Undone.') : undefined });
       return true;
     } catch (err) {
       say(messageOf(err));

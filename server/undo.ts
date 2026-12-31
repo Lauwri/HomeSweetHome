@@ -8,7 +8,7 @@ interface Offer { memberId: number; forAdults: boolean; until: number; run: () =
 const TTL = 10 * 60_000;
 const tooLate = () => fail(409, 'It is too late to undo that.');
 
-/** Remembers for a few minutes how to take back what was just removed or paid. Only the person who did it can. */
+/** Remembers for a few minutes how to bring back what was just deleted. Only the person who did it can. */
 export class Undo {
   private offers = new Map<string, Offer>();
   constructor(private db: DB) {}

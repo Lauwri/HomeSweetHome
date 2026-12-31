@@ -337,30 +337,12 @@ describe('money', () => {
     await ann.ok('POST', `/api/money/bills/${once}/pay`, { due: '2027-01-05', date: '2027-01-05' });
     expect((await ann.state()).bills).toHaveLength(1);
   });
-  it('takes a payment back, unless the bill has moved on since', async () => {
-    await ann.ok('POST', '/api/money/bills', { title: 'Rent', cents: 90000, due: '2027-01-31', categoryId: null, repeat: 1 });
-    await ann.ok('POST', '/api/money/bills', { title: 'Fine', cents: 100, due: '2027-02-05', categoryId: null, repeat: null });
-    const [rent, fine] = (await ann.state()).bills;
-    const pay = (id: number, due: string) => ann.ok('POST', `/api/money/bills/${id}/pay`, { due, date: '2027-01-30' });
-    const [first, once] = [await pay(rent!.id, rent!.due), await pay(fine!.id, fine!.due)];
-    await ann.ok('POST', `/api/undo/${first.undo}`);
-    await ann.ok('POST', `/api/undo/${once.undo}`);
-    expect((await ann.state()).bills).toMatchObject([{ title: 'Rent', due: '2027-01-31' }, { title: 'Fine', due: '2027-02-05' }]);
-    expect((await money(ann, '2027-01')).expenses).toEqual([]);
-    const again = await pay(rent!.id, '2027-01-31');
-    await pay(rent!.id, '2027-02-28');
-    expect((await ann.call('POST', `/api/undo/${again.undo}`)).status).toBe(409);
-    expect((await money(ann, '2027-01')).expenses).toHaveLength(2);
-  });
-  it('brings back a deleted split cost and a settlement', async () => {
+  it('brings back a deleted split cost', async () => {
     await ann.ok('POST', '/api/money/expenses', expense({}));
     const before = (await money()).balances;
     const { undo } = await ann.ok('DELETE', `/api/money/expenses/${(await money()).splits[0]!.id}`);
     expect((await money()).balances).not.toEqual(before);
     await ann.ok('POST', `/api/undo/${undo}`);
-    expect((await money()).balances).toEqual(before);
-    const settled = await ann.ok('POST', '/api/money/settlements', { ...(await money()).transfers[0], date: '2027-01-02' });
-    await ann.ok('POST', `/api/undo/${settled.undo}`);
     expect((await money()).balances).toEqual(before);
   });
   it('keeps expenses when their category goes', async () => {

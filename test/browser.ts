@@ -298,6 +298,7 @@ try {
   await button(ann, 'Shopping, 3').click();
   await button(ann, 'Mark Potatoes done').click();
   await ann.locator('.done', { hasText: 'Potatoes' }).waitFor();
+  assert.equal(await button(ann, 'Undo').count(), 0, 'ticking offers Undo');
   await button(ann, 'Clear 1 ticked').click();
   await button(ann, 'Undo').click();
   await ann.locator('.done', { hasText: 'Potatoes' }).waitFor();
@@ -337,10 +338,7 @@ try {
   await button(ann, 'Money').click();
   await button(ann, 'Mark Electricity paid').click();
   await ann.getByText('€1,493.05 left').waitFor();
-  await button(ann, 'Undo').click();
-  await ann.getByText('€1,577.25 left').waitFor();
-  await button(ann, 'Mark Electricity paid').click();
-  await ann.getByText('€1,493.05 left').waitFor();
+  assert.equal(await button(ann, 'Undo').count(), 0, 'paying a bill offers Undo');
   await shot(ann, '23-budget');
   await button(ann, 'Split costs').click();
   await button(ann, 'Add a split cost').click();

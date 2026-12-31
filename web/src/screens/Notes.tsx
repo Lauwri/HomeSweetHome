@@ -90,7 +90,7 @@ function NoteRow({ note, today, showList }: { note: Note; today: string; showLis
   const patch = (body: Partial<Note>) => api('PATCH', `/notes/${note.id}`, body);
   return (
     <li className="item">
-      <Tick done={note.done} label={note.title} onClick={() => void (note.done ? act(() => patch({ done: false })) : act(() => patch({ done: true }), `${note.title} is done.`, () => patch({ done: false })))} />
+      <Tick done={note.done} label={note.title} onClick={() => void act(() => patch({ done: !note.done }))} />
       <button type="button" className="text" onClick={() => setSheet({ type: 'note', note })}>
         <span className={note.done ? 'done' : ''}>{note.title}</span>
         {note.body && <span style={{ fontWeight: 400, whiteSpace: 'pre-line' }}>{note.body}</span>}

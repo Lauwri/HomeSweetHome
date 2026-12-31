@@ -115,18 +115,12 @@ export function moneyRoutes({ api, db, undo, findMember }: Section) {
     const bill = findBill(me, idParam(c));
     // A second tap, or a second person, must not pay the following one too.
     if (bill.due !== input.due) throw fail(409, 'Someone has already paid this one.');
-    const back = db.transaction(() => {
-      const expense = db.prepare("INSERT INTO expenses (household_id, kind, title, cents, date, paid_by, category_id) VALUES (?, 'budget', ?, ?, ?, ?, ?)").run(me.household_id, bill.title, bill.cents, input.date, me.id, bill.category_id).lastInsertRowid;
-      let unpay = () => {};
-      if (bill.repeat) {
-        const next = nextDue(bill.due, bill.day, bill.repeat);
-        db.prepare('UPDATE bills SET due = ? WHERE id = ?').run(next, bill.id);
-        // Once it has moved on again, or is gone, going back would lose track of a payment.
-        unpay = () => { if (!db.prepare('UPDATE bills SET due = ?, day = ? WHERE id = ? AND due = ?').run(bill.due, bill.day, bill.id, next).changes) throw fail(409, 'The bill has changed since, so this can’t be undone.'); };
-      } else unpay = undo.remove('bills', bill.id);
-      return () => { unpay(); db.prepare('DELETE FROM expenses WHERE id = ?').run(expense); };
+    db.transaction(() => {
+      db.prepare("INSERT INTO expenses (household_id, kind, title, cents, date, paid_by, category_id) VALUES (?, 'budget', ?, ?, ?, ?, ?)").run(me.household_id, bill.title, bill.cents, input.date, me.id, bill.category_id);
+      if (bill.repeat) db.prepare('UPDATE bills SET due = ? WHERE id = ?').run(nextDue(bill.due, bill.day, bill.repeat), bill.id);
+      else db.prepare('DELETE FROM bills WHERE id = ?').run(bill.id);
     })();
-    return c.json({ undo: undo.offer(me, back, true) });
+    return c.json({ ok: true });
   });
 
   // --- expenses ------------------------------------------------------------
@@ -179,8 +173,8 @@ export function moneyRoutes({ api, db, undo, findMember }: Section) {
     // Only what is owed right now can be settled, so that a second tap does not turn the debt around.
     const owed = transfersFor(balancesOf(db, me.household_id)).some((t) => t.from === input.from && t.to === input.to && t.cents === input.cents);
     if (!owed) throw fail(409, 'The amounts have changed. Have another look.');
-    const { lastInsertRowid: id } = db.prepare('INSERT INTO settlements (household_id, from_id, to_id, cents, date) VALUES (?, ?, ?, ?, ?)').run(me.household_id, input.from, input.to, input.cents, input.date);
-    return c.json({ undo: undo.offer(me, () => { db.prepare('DELETE FROM settlements WHERE id = ?').run(id); }, true) });
+    db.prepare('INSERT INTO settlements (household_id, from_id, to_id, cents, date) VALUES (?, ?, ?, ?, ?)').run(me.household_id, input.from, input.to, input.cents, input.date);
+    return c.json({ ok: true });
   });
   api.delete('/money/settlements/:id', (c) => {
     db.prepare('DELETE FROM settlements WHERE id = ? AND household_id = ?').run(idParam(c), c.get('member').household_id);

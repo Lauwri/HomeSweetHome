@@ -93,16 +93,13 @@ function Shopping() {
   const [draft, setDraft] = useState('');
   const [editing, setEditing] = useState<ShoppingItem | null>(null);
   const done = state.shopping.filter((s) => s.done);
-  const row = (s: ShoppingItem) => {
-    const set = (to: boolean) => api('PATCH', `/shopping/${s.id}`, { done: to });
-    return (
-      <li className="item" key={s.id}>
-        <Tick done={s.done} label={s.title} onClick={() => void (s.done ? act(() => set(false)) : act(() => set(true), `${s.title} is ticked.`, () => set(false)))} />
-        <button type="button" className="text" onClick={() => setEditing(s)}><span className={s.done ? 'done' : ''}>{s.title}</span></button>
-        <span className="small">{s.qty}</span>
-      </li>
-    );
-  };
+  const row = (s: ShoppingItem) => (
+    <li className="item" key={s.id}>
+      <Tick done={s.done} label={s.title} onClick={() => void act(() => api('PATCH', `/shopping/${s.id}`, { done: !s.done }))} />
+      <button type="button" className="text" onClick={() => setEditing(s)}><span className={s.done ? 'done' : ''}>{s.title}</span></button>
+      <span className="small">{s.qty}</span>
+    </li>
+  );
   return (
     <>
       <Form className="row" onSubmit={() => act(() => api('POST', '/shopping', { title: draft })).then((ok) => ok && setDraft(''))}>
