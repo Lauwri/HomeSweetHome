@@ -6,7 +6,7 @@ import { useNow } from '../hooks.ts';
 import { shareLabel } from '../model.ts';
 import { go } from '../router.ts';
 import { useStore } from '../store.tsx';
-import { Form, Icon, IconButton, PageTitle, Submit, Tick, type IconName } from '../ui.tsx';
+import { Button, Icon, IconButton, type IconName, PageBar, QuickAdd, Tick } from '../ui.tsx';
 
 interface Tile { key: string; name: string; icon: IconName; color: string; notes: Note[] }
 
@@ -35,14 +35,13 @@ export function Notes({ path }: { path: string }) {
   if (list) return <ListScreen key={list.id} title={list.name} subtitle={shareLabel(list, state)} list={list} notes={state.notes.filter((n) => n.listId === list.id)} today={today} />;
   return (
     <div className="stack wide">
-      <PageTitle title="Notes" />
       <div className="tiles">
         {tiles.map((t) => (
           <button type="button" className="tile" key={t.key} style={{ background: t.color }} onClick={() => go(`/notes/${t.key}`)}><span className="row between"><Icon name={t.icon} size={24} /><b>{t.notes.length}</b></span>{t.name}</button>
         ))}
       </div>
       <section className="stack">
-        <div className="row between"><h2>Lists</h2><button type="button" className="btn soft" onClick={() => setSheet({ type: 'list', list: null })}>New list</button></div>
+        <PageBar><div className="row between"><h2>Lists</h2><Button kind="soft" onClick={() => setSheet({ type: 'list', list: null })}>New list</Button></div></PageBar>
         <div className="card" style={{ padding: '2px 14px' }}>
           {state.lists.map((l) => (
             <button type="button" className="list-row" key={l.id} onClick={() => go(`/notes/${l.id}`)}>
@@ -59,7 +58,6 @@ export function Notes({ path }: { path: string }) {
 
 function ListScreen({ title, subtitle, list, notes, today }: { title: string; subtitle: string; list?: NoteList; notes: Note[]; today: string }) {
   const { state, act, setSheet } = useStore();
-  const [draft, setDraft] = useState('');
   const [showDone, setShowDone] = useState(false);
   const open = list ? notes.filter((n) => !n.done) : notes;
   const done = list ? notes.filter((n) => n.done) : [];
@@ -68,17 +66,12 @@ function ListScreen({ title, subtitle, list, notes, today }: { title: string; su
     <div className="stack wide">
       <header className="row">
         <IconButton icon="left" label="Back to all lists" onClick={() => go('/notes')} />
-        <div className="grow"><p className="small">{subtitle}</p><h1 style={{ overflowWrap: 'anywhere' }}>{title}</h1></div>
+        <div className="grow"><p className="small">{subtitle}</p><h2 style={{ overflowWrap: 'anywhere' }}>{title}</h2></div>
         {list && mayManage(list, state) && <IconButton icon="edit" label="Edit list" onClick={() => setSheet({ type: 'list', list })} />}
       </header>
-      {list && (
-        <Form className="row" onSubmit={() => act(() => api('POST', '/notes', { listId: list.id, title: draft })).then((ok) => ok && setDraft(''))}>
-          <input className="input grow" aria-label="Add to this list" required maxLength={200} placeholder="Add to this list" value={draft} onChange={(e) => setDraft(e.target.value)} />
-          <Submit>Add</Submit>
-        </Form>
-      )}
+      {list && <QuickAdd label="Add to this list" onAdd={(title) => act(() => api('POST', '/notes', { listId: list.id, title }))} />}
       {open.length ? rows(open) : <p className="lead">Nothing here right now.</p>}
-      {done.length > 0 && <button type="button" className="btn soft" aria-expanded={showDone} onClick={() => setShowDone(!showDone)}>{showDone ? 'Hide' : 'Show'} {done.length} completed</button>}
+      {done.length > 0 && <Button kind="soft" aria-expanded={showDone} onClick={() => setShowDone(!showDone)}>{showDone ? 'Hide' : 'Show'} {done.length} completed</Button>}
       {showDone && done.length > 0 && rows(done)}
     </div>
   );
@@ -96,7 +89,7 @@ function NoteRow({ note, today, showList }: { note: Note; today: string; showLis
         {note.body && <span style={{ fontWeight: 400, whiteSpace: 'pre-line' }}>{note.body}</span>}
         {meta && <span className="small">{meta}</span>}
       </button>
-      <button type="button" className="icon-btn bare" aria-pressed={note.flagged} aria-label={`Flag ${note.title}`} style={{ color: note.flagged ? '#A65A00' : 'var(--dash)' }} onClick={() => void act(() => patch({ flagged: !note.flagged }))}><Icon name="flag" size={20} fill={note.flagged ? 'currentColor' : 'none'} /></button>
+      <IconButton icon="flag" bare aria-pressed={note.flagged} label={`Flag ${note.title}`} style={{ color: note.flagged ? '#A65A00' : 'var(--dash)' }} fill={note.flagged ? 'currentColor' : 'none'} onClick={() => void act(() => patch({ flagged: !note.flagged }))} />
     </li>
   );
 }

@@ -4,7 +4,7 @@ import { api } from '../api.ts';
 import { relativeDay, shortDay } from '../format.ts';
 import { itemMeta, whoLabel } from '../model.ts';
 import { nameOf, useStore } from '../store.tsx';
-import { Avatars, Icon, Tick } from '../ui.tsx';
+import { Avatars, Button, Icon, Tick } from '../ui.tsx';
 
 export function useEntryActions() {
   const { act, setSheet } = useStore();
@@ -45,8 +45,8 @@ export function AskCard({ item, today, onAnswered }: { item: Item; today: string
     <section className="ask stack">
       <p><strong>{nameOf(state.members, asker)} asks you:</strong> {item.title}<br /><span className="small">{when[0]!.toUpperCase() + when.slice(1)}</span></p>
       <div className="two">
-        <button type="button" className="btn" onClick={() => answer(true)}>I’ll do it</button>
-        <button type="button" className="btn plain" onClick={() => answer(false)}>Can’t this time</button>
+        <Button onClick={() => answer(true)}>I’ll do it</Button>
+        <Button kind="plain" onClick={() => answer(false)}>Can’t this time</Button>
       </div>
     </section>
   );

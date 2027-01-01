@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useId, useRef, useState, type ComponentProps, type FormEvent, type ReactNode } from 'react';
 import { addDays, addMinutes, lengthOf } from '../../shared/calendar.ts';
 import type { Item, Member } from '../../shared/types.ts';
 import { duration, relativeDay, timeRange } from './format.ts';
@@ -35,8 +35,33 @@ export function Icon({ name, size = 22, weight = 2, fill = 'none' }: { name: str
   );
 }
 
-export function IconButton({ icon, label, onClick, bare }: { icon: IconName; label: string; onClick: () => void; bare?: boolean }) {
-  return <button type="button" className={`icon-btn${bare ? ' bare' : ''}`} aria-label={label} onClick={onClick}><Icon name={icon} /></button>;
+const classes = (...names: (string | false | undefined)[]) => names.filter(Boolean).join(' ');
+
+/** Every button with words on it. Without a `kind` it is the main one. */
+export function Button({ kind, big, className, ...rest }: ComponentProps<'button'> & { kind?: 'soft' | 'plain' | 'danger' | 'link'; big?: boolean }) {
+  return <button type="button" className={classes(kind !== 'link' && 'btn', kind, big && 'big', className)} {...rest} />;
+}
+export function IconButton({ icon, label, bare, fill, ...rest }: Omit<ComponentProps<'button'>, 'className' | 'children'> & { icon: IconName; label: string; bare?: boolean; fill?: string }) {
+  return <button type="button" className={classes('icon-btn', bare && 'bare')} aria-label={label} {...rest}><Icon name={icon} fill={fill} /></button>;
+}
+
+/** `headline` is for what the whole form is about. */
+export function Input({ headline, className, ...rest }: ComponentProps<'input'> & { headline?: boolean }) {
+  return <input className={classes('input', headline && 'headline', className)} {...rest} />;
+}
+/** A label above its input. */
+export function Field({ label, error, children }: { label: string; error?: string | false; children: ReactNode }) {
+  return <label className="field">{label}{children}{error && <span className="error small" role="alert">{error}</span>}</label>;
+}
+/** A heading above a group of chips. */
+export function Choices({ legend, aside, hint, children }: { legend: string; aside?: string; hint?: ReactNode; children: ReactNode }) {
+  return (
+    <fieldset>
+      <legend>{legend}{aside && <span className="small"> {aside}</span>}</legend>
+      <div className="chips">{children}</div>
+      {hint && <p className="small hint">{hint}</p>}
+    </fieldset>
+  );
 }
 
 /** `dot` is the colour of the person it stands for. */
@@ -46,17 +71,14 @@ export function Chip({ on, onClick, children, dot }: { on: boolean; onClick: () 
 
 export function Chips<T>({ legend, options, value, onChange }: { legend: string; options: [T, string][]; value: T; onChange: (value: T) => void }) {
   return (
-    <fieldset>
-      <legend>{legend}</legend>
-      <div className="chips">{options.map(([v, label]) => <Chip key={label} on={v === value} onClick={() => onChange(v)}>{label}</Chip>)}</div>
-    </fieldset>
+    <Choices legend={legend}>{options.map(([v, label]) => <Chip key={label} on={v === value} onClick={() => onChange(v)}>{label}</Chip>)}</Choices>
   );
 }
 
-export function Segments<T extends string>({ label, options, value, onChange, fit }: { label: string; options: [T, string][]; value: T; onChange: (value: T) => void; /** Longer words get more room. */ fit?: boolean }) {
+export function Segments<T extends string>({ label, options, value, onChange, fit }: { label: string; options: [T, string, number?][]; value: T; onChange: (value: T) => void; /** Longer words get more room. */ fit?: boolean }) {
   return (
     <div className={`seg${fit ? ' fit' : ''}`} role="group" aria-label={label}>
-      {options.map(([v, text]) => <button key={v} type="button" aria-pressed={v === value} onClick={() => onChange(v)}>{text}</button>)}
+      {options.map(([v, text, count]) => <button key={v} type="button" aria-pressed={v === value} onClick={() => onChange(v)}>{text}{!!count && <> <span className="count">{count}</span></>}</button>)}
     </div>
   );
 }
@@ -88,24 +110,19 @@ export function Avatars({ item, members }: { item: Item; members: Member[] }) {
   );
 }
 
-/** The household and its people. On a wide screen the way there is in the side menu instead. */
-export function PageTitle({ title, above, children }: { title: string; above?: string; children?: ReactNode }) {
+/** The first row of a page, with the way to the household and its people. On a wide screen that is in the side menu instead. */
+export function PageBar({ children }: { children: ReactNode }) {
   const { setSheet } = useStore();
   const wide = useWide();
-  return (
-    <header className="row between">
-      <div>{above && <p className="small">{above}</p>}<h1>{title}</h1></div>
-      <div className="row">{children}{!wide && <IconButton icon="people" label="Household and people" onClick={() => setSheet({ type: 'household' })} />}</div>
-    </header>
-  );
+  return <div className="row"><div className="grow">{children}</div>{!wide && <IconButton icon="people" label="Household and people" onClick={() => setSheet({ type: 'household' })} />}</div>;
 }
 
-/** Steps through weeks or months. `back` returns to the current one. */
+/** Steps through weeks or months. `back` returns to the current one. The second line is always there, so that nothing below it moves. */
 export function PeriodNav({ unit, label, onStep, back }: { unit: 'week' | 'month'; label: string; onStep: (n: number) => void; back?: () => void }) {
   return (
     <div className="row between">
       <IconButton icon="left" label={`Previous ${unit}`} onClick={() => onStep(-1)} />
-      <div className="period"><h2>{label}</h2>{back && <button type="button" className="link" onClick={back}>Back to this {unit}</button>}</div>
+      <div className="period"><h2>{label}</h2>{back ? <Button kind="link" onClick={back}>Back to this {unit}</Button> : <span className="small">This {unit}</span>}</div>
       <IconButton icon="right" label={`Next ${unit}`} onClick={() => onStep(1)} />
     </div>
   );
@@ -131,12 +148,22 @@ export function Form({ onSubmit, className = 'stack wide', children }: { onSubmi
   };
   return <Busy value={busy}><form className={className} aria-busy={busy} onSubmit={(e) => void submit(e)}>{children}</form></Busy>;
 }
-export function Submit({ children, className = 'btn', disabled }: { children: ReactNode; className?: string; disabled?: boolean }) {
-  return <button className={className} disabled={useContext(Busy) || disabled}>{children}</button>;
+export function Submit({ disabled, ...rest }: ComponentProps<typeof Button>) {
+  return <Button type="submit" disabled={useContext(Busy) || disabled} {...rest} />;
+}
+/** One line that adds something to a list right away. */
+export function QuickAdd({ label, onAdd }: { label: string; onAdd: (title: string) => Promise<boolean> }) {
+  const [title, setTitle] = useState('');
+  return (
+    <Form className="row" onSubmit={() => onAdd(title).then((ok) => ok && setTitle(''))}>
+      <Input className="grow" required maxLength={200} aria-label={label} placeholder={label} value={title} onChange={(e) => setTitle(e.target.value)} />
+      <Submit>Add</Submit>
+    </Form>
+  );
 }
 /** The main button of a sheet, which stays in view however long the form is. `aside` goes beside it. */
 export function Foot({ label, disabled, aside }: { label: string; disabled?: boolean; aside?: ReactNode }) {
-  return <div className="foot">{aside}<Submit className="btn big grow" disabled={disabled}>{label}</Submit></div>;
+  return <div className="foot">{aside}<Submit big className="grow" disabled={disabled}>{label}</Submit></div>;
 }
 
 /** `dirty` says if closing would lose something. Without it, anything typed counts. */
@@ -157,23 +184,23 @@ export function Sheet({ title, onClose, dirty, children }: { title: string; onCl
   latest.current = leave;
   useEffect(() => {
     ref.current?.showModal();
-    // showModal moves to the first button, so the field to start with is marked.
-    ref.current?.querySelector<HTMLElement>('[data-start]')?.focus();
+    // showModal moves to the Close button. A field would open the keyboard on a phone, so the sheet itself gets the focus.
+    ref.current?.focus();
     say(''); // An older message would cover part of the form.
     return openLayer(() => latest.current());
   }, [say]);
   return (
-    <dialog ref={ref} aria-labelledby={id} onClose={onClose} onInput={() => setTyped(true)} onCancel={(e) => { e.preventDefault(); leave(); }}
+    <dialog ref={ref} tabIndex={-1} aria-labelledby={id} onClose={onClose} onInput={() => setTyped(true)} onCancel={(e) => { e.preventDefault(); leave(); }}
       onPointerDown={(e) => { pressedOutside.current = e.target === ref.current && !inside(ref.current, e); }}
       onClick={(e) => { if (pressedOutside.current && e.target === ref.current && !inside(ref.current, e)) leave(); }}>
-      <div className="stack wide">
-        <div className="row between"><h2 id={id}>{title}</h2><IconButton icon="close" label="Close" onClick={leave} bare /></div>
+      <header className="row between"><h2 id={id}>{title}</h2><IconButton icon="close" label="Close" onClick={leave} bare /></header>
+      <div className="sheet-body stack wide">
         {children}
         <ToastText inSheet />
         {asking && (
           <div className="foot ask-leave" role="alertdialog" aria-label="Unsaved changes">
             <p>Throw away what you have not saved?</p>
-            <div className="two"><button type="button" className="btn" autoFocus onClick={() => setAsking(false)}>Keep editing</button><button type="button" className="btn plain" onClick={onClose}>Throw away</button></div>
+            <div className="two"><Button autoFocus onClick={() => setAsking(false)}>Keep editing</Button><Button kind="plain" onClick={onClose}>Throw away</Button></div>
           </div>
         )}
       </div>
@@ -215,16 +242,13 @@ export function DateField({ legend, value, onChange, today, none }: { legend: st
     try { input.current?.showPicker(); } catch { /* Not every browser can open it, and the field is there to type in. */ }
   }, [picking]);
   return (
-    <fieldset>
-      <legend>{legend}</legend>
-      <div className="chips days">
-        <Chip on={value === today} onClick={() => choose(today)}>Today</Chip>
-        <Chip on={value === tomorrow} onClick={() => choose(tomorrow)}>Tomorrow</Chip>
-        <Chip on={other} onClick={() => setPicking(true)}>{other ? relativeDay(value, today) : 'Other day'}</Chip>
-        <Chip on={value === null} onClick={() => choose(null)}>{none}</Chip>
-        {picking && <input ref={input} className="input" type="date" aria-label="Another day" value={value ?? ''} onChange={(e) => { if (e.target.value) onChange(e.target.value); }} />}
-      </div>
-    </fieldset>
+    <Choices legend={legend}>
+      <Chip on={value === today} onClick={() => choose(today)}>Today</Chip>
+      <Chip on={value === tomorrow} onClick={() => choose(tomorrow)}>Tomorrow</Chip>
+      <Chip on={other} onClick={() => setPicking(true)}>{other ? relativeDay(value, today) : 'Other day'}</Chip>
+      <Chip on={value === null} onClick={() => choose(null)}>{none}</Chip>
+      {picking && <Input ref={input} type="date" aria-label="Another day" value={value ?? ''} onChange={(e) => { if (e.target.value) onChange(e.target.value); }} />}
+    </Choices>
   );
 }
 
@@ -236,12 +260,12 @@ export function TimeFold({ start, end, onChange }: { start: string | null; end: 
   return (
     <Fold label="Time" value={value}>
       <div className="two">
-        <label className="small">Starts<input className="input" type="time" value={start ?? ''} onChange={(e) => move(e.target.value || null)} /></label>
-        <label className="small">Ends<input className="input" type="time" value={end ?? ''} disabled={!start} onChange={(e) => onChange(start, e.target.value || null)} /></label>
+        <Field label="Starts"><Input type="time" value={start ?? ''} onChange={(e) => move(e.target.value || null)} /></Field>
+        <Field label="Ends"><Input type="time" value={end ?? ''} disabled={!start} onChange={(e) => onChange(start, e.target.value || null)} /></Field>
       </div>
       {start && end && end < start && <p className="small" role="status">Ends the next day.</p>}
       {start && end === start && <p className="error small" role="alert">The end is the same as the start, so only the start is saved.</p>}
-      {start ? <button type="button" className="link" onClick={() => onChange(null, null)}>Clear the time</button> : <p className="small">Choose a start first.</p>}
+      {start ? <Button kind="link" onClick={() => onChange(null, null)}>Clear the time</Button> : <p className="small">Choose a start first.</p>}
     </Fold>
   );
 }
@@ -249,5 +273,5 @@ export function TimeFold({ start, end, onChange }: { start: string | null; end: 
 /** Asks for a second tap before something that cannot be undone. */
 export function ConfirmButton({ label, confirm, onConfirm }: { label: string; confirm: string; onConfirm: () => void }) {
   const [sure, setSure] = useState(false);
-  return <button type="button" className="btn danger" onBlur={() => setSure(false)} onClick={() => (sure ? onConfirm() : setSure(true))}>{sure ? confirm : label}</button>;
+  return <Button kind="danger" onBlur={() => setSure(false)} onClick={() => (sure ? onConfirm() : setSure(true))}>{sure ? confirm : label}</Button>;
 }

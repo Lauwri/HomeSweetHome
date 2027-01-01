@@ -2,11 +2,12 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import type { Item, Member, Note, NoteList, State } from '../../shared/types.ts';
 import { api, ApiError, messageOf } from './api.ts';
 import { Loading } from './Loading.tsx';
+import { Button } from './ui.tsx';
 
 export type NewItem = { kind?: 'chore' | 'event' | 'shopping' | 'note' | 'expense'; split?: boolean; date?: string | null; start?: string | null; people?: number[]; listId?: number };
 export type SheetName =
   | { type: 'add'; preset: NewItem } | { type: 'item'; item: Item; date: string | null } | { type: 'note'; note: Note }
-  | { type: 'list'; list: NoteList | null } | { type: 'household' };
+  | { type: 'list'; list: NoteList | null } | { type: 'household' } | { type: 'day'; date: string };
 
 export interface Toast { text: string; undo?: () => void }
 
@@ -84,7 +85,7 @@ export function StoreProvider({ onSignedOut, children }: { onSignedOut: () => vo
   const store = useMemo(() => state && { state, sheet, setSheet, toast, say, act }, [state, sheet, toast, say, act]);
   if (!store) {
     return error
-      ? <main className="welcome"><p role="alert">{error}</p><button className="btn big" onClick={() => void refresh()}>Try again</button></main>
+      ? <main className="welcome"><p role="alert">{error}</p><Button big onClick={() => void refresh()}>Try again</Button></main>
       : <Loading />;
   }
   return <Context value={store}>{children}</Context>;

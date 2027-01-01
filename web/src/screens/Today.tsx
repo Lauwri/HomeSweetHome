@@ -7,7 +7,7 @@ import { useNow, useWide } from '../hooks.ts';
 import { asksMe, involved, isMine, isOpen } from '../model.ts';
 import { go } from '../router.ts';
 import { nameOf, useStore } from '../store.tsx';
-import { PageTitle, Tick } from '../ui.tsx';
+import { Button, PageBar, Tick } from '../ui.tsx';
 import { AskCard, EntryRows, useEntryActions } from './Rows.tsx';
 import { firstHour, HourGrid, type Column } from './Timeline.tsx';
 
@@ -84,7 +84,7 @@ export function Today() {
   const missed = mine.filter((e) => isToDo(e) && e.start && endOf(e) <= firstHour(minutes) * 60);
   return (
     <div className="stack wide today-page">
-      <PageTitle above={longDay(today)} title={left ? `${left} ${left === 1 ? 'thing' : 'things'} to do` : `All clear, ${state.me.name}`} />
+      <PageBar><h2>{longDay(today)}</h2><p className="small">{left ? `${left} ${left === 1 ? 'thing' : 'things'} to do` : `All clear, ${state.me.name}`}</p></PageBar>
       {asks.map((i) => <AskCard key={i.id} item={i} today={today} />)}
       <Cards today={today} />
       <div className="lists">
@@ -93,7 +93,7 @@ export function Today() {
       {anyTime(mine).length > 0 && <section className="stack"><h2>Yours, any time</h2><EntryRows entries={anyTime(mine)} /></section>}
       {anyTime(others).length > 0 && <section className="stack"><h2>Everyone else, any time</h2><EntryRows entries={anyTime(others)} /></section>}
       </div>
-      {!mine.length && !others.length && !late.length && <p className="lead">Nothing is planned for today. Use “Add anything”, or tap an hour below.</p>}
+      {!mine.length && !others.length && !late.length && <p className="lead">Nothing is planned for today. Tap + to add something, or tap an hour below.</p>}
       <ByTheHour today={today} />
     </div>
   );
@@ -110,7 +110,7 @@ export function ChildToday() {
   const help = state.items.filter((i) => i.kind === 'chore' && isOpen(i) && !i.done && !i.repeat && (!i.date || i.date <= addDays(today, 6)) && !i.people.some((p) => p.id === state.me.id)).slice(0, 4);
   return (
     <div className="stack wide">
-      <PageTitle above={longDay(today)} title={left ? `Hi ${state.me.name}, ${left} to do` : `All done, ${state.me.name}!`} />
+      <PageBar><h2>{longDay(today)}</h2><p className="small">{left ? `Hi ${state.me.name}, ${left} to do` : `All done, ${state.me.name}!`}</p></PageBar>
       {asks.map((i) => <AskCard key={i.id} item={i} today={today} />)}
       {jobs.length > 0 && (
         <section className="stack"><h2>Today</h2>
@@ -126,7 +126,7 @@ export function ChildToday() {
       {tomorrow.length > 0 && <section className="stack"><h2>Tomorrow</h2><ul className="card" style={{ padding: '6px 16px' }}>{tomorrow.map((e) => <li key={e.key} className="row" style={{ minHeight: 48 }}><time style={{ width: 52 }}>{e.start}</time><strong>{e.title}</strong></li>)}</ul></section>}
       {help.length > 0 && <section className="stack"><h2>Want to help?</h2>{help.map((i) => (
         <div className="waiting row" key={i.id}><span className="grow" style={{ fontSize: 17, fontWeight: 550 }}>{i.title}</span>
-          <button type="button" className="btn" onClick={() => void act(() => api('PATCH', `/items/${i.id}`, { people: [state.me.id], date: i.date && i.date >= today ? i.date : today }), `${i.title} is yours. Thank you!`)}>I’ll take it</button></div>
+          <Button onClick={() => void act(() => api('PATCH', `/items/${i.id}`, { people: [state.me.id], date: i.date && i.date >= today ? i.date : today }), `${i.title} is yours. Thank you!`)}>I’ll take it</Button></div>
       ))}</section>}
       <Cards today={today} />
     </div>

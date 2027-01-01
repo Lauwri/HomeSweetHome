@@ -15,7 +15,7 @@ import type { SendMail } from './mail.ts';
 import { addDefaultCategories, balancesOf, billsOf, moneyRoutes } from './money.ts';
 import { Undo } from './undo.ts';
 
-interface Options { db: DB; baseUrl: string; sendMail: SendMail; trustProxy?: boolean }
+interface Options { db: DB; baseUrl: string; sendMail: SendMail; trustProxy?: boolean; /** Anyone who can open the app gets in by name. Never for real use. */ devSignIn?: boolean }
 interface ItemRow {
   id: number; household_id: number; kind: 'chore' | 'event'; title: string; everyone: number; date: string | null; start: string | null; end: string | null;
   repeat: Item['repeat']; adults_only: number; created_by: number | null; done_at: number | null;
@@ -45,9 +45,10 @@ const itemFields = z.object({
 const listFields = z.object({ name, icon: z.enum(ICONS), color: z.enum(LIST_COLORS), share: z.union([z.literal('all'), z.literal('me'), z.int()]) });
 const noteFields = z.object({ listId: z.int(), title, body: z.string().max(5000), date, start: time, end: time, flagged: z.boolean(), urgent: z.boolean(), done: z.boolean() }).partial();
 
-export function createApp({ db, baseUrl, sendMail, trustProxy = false }: Options) {
+export function createApp({ db, baseUrl, sendMail, trustProxy = false, devSignIn = false }: Options) {
   const app = new Hono<Env>();
-  const origin = new URL(baseUrl).origin;
+  // While developing, phones open the app by the computer's network address, so the address is whichever one was used.
+  const addressOf = (c: Context) => (devSignIn ? `http://${c.req.header('host')}` : baseUrl);
   const secure = baseUrl.startsWith('https:');
 
   // --- helpers -------------------------------------------------------------
@@ -80,6 +81,12 @@ export function createApp({ db, baseUrl, sendMail, trustProxy = false }: Options
   const memberOf = (userId: number) => db.prepare('SELECT * FROM members WHERE user_id = ?').get(userId) as MemberRow | undefined;
   const toMember = (m: MemberRow): Member => ({ id: m.id, name: m.name, role: m.role, color: m.color, joined: m.user_id !== null });
 
+  function addMember(householdId: number, called: string, as: Member['role']) {
+    const used = (db.prepare('SELECT color FROM members WHERE household_id = ? AND removed_at IS NULL').all(householdId) as { color: string }[]).map((m) => m.color);
+    const color = PERSON_COLORS.find((p) => !used.includes(p)) ?? PERSON_COLORS[used.length % PERSON_COLORS.length]!;
+    return db.prepare('INSERT INTO members (household_id, name, role, color) VALUES (?, ?, ?, ?) RETURNING *').get(householdId, called, as, color) as MemberRow;
+  }
+
   // Tells every open screen of a household to fetch again.
   const listeners = new Map<number, Set<() => void>>();
   const changed = (householdId: number) => listeners.get(householdId)?.forEach((notify) => notify());
@@ -98,8 +105,10 @@ export function createApp({ db, baseUrl, sendMail, trustProxy = false }: Options
   });
   app.use('/api/*', async (c, next) => {
     c.header('Cache-Control', 'no-store');
+    // Without sign-in, a website could point its own name at this computer and read everything. It cannot do that with a plain address.
+    if (devSignIn && !/^(localhost|\d{1,3}(\.\d{1,3}){3})(:\d+)?$/.test(c.req.header('host') ?? '')) throw fail(403, 'Open the app by its network address.');
     // Browsers always send Origin on these, so another site cannot act with a signed-in person's cookie.
-    if (!['GET', 'HEAD'].includes(c.req.method) && c.req.header('origin') !== origin) throw fail(403, 'This request came from another site.');
+    if (!['GET', 'HEAD'].includes(c.req.method) && c.req.header('origin') !== new URL(addressOf(c)).origin) throw fail(403, 'This request came from another site.');
     await next();
   });
 
@@ -113,7 +122,7 @@ export function createApp({ db, baseUrl, sendMail, trustProxy = false }: Options
     db.prepare('DELETE FROM login_tokens WHERE expires_at < ?').run(Date.now());
     db.prepare('INSERT INTO login_tokens (hash, email, name, invite, expires_at) VALUES (?, ?, ?, ?, ?)')
       .run(hash(token), input.email, input.name, input.invite ?? null, Date.now() + LOGIN_TTL);
-    await sendMail(input.email, 'Your sign-in link', `Open this link to sign in to HomeSweetHome:\n\n${baseUrl}/signin#${token}\n\nIt works once, for 20 minutes. If you did not ask for it, you can ignore this email.`);
+    await sendMail(input.email, 'Your sign-in link', `Open this link to sign in to HomeSweetHome:\n\n${addressOf(c)}/signin#${token}\n\nIt works once, for 20 minutes. If you did not ask for it, you can ignore this email.`);
     return c.json({ ok: true });
   });
 
@@ -136,6 +145,35 @@ export function createApp({ db, baseUrl, sendMail, trustProxy = false }: Options
     signIn(c, user.id);
     return c.json({ ok: true, notice });
   });
+
+  if (devSignIn) {
+    app.get('/api/dev/people', (c) => c.json((db.prepare('SELECT * FROM members WHERE removed_at IS NULL ORDER BY id').all() as MemberRow[]).map(toMember)));
+
+    /** Enters as someone already here, or as a new adult in the oldest household. */
+    app.post('/api/dev/enter', async (c) => {
+      const input = await body(c, z.union([z.object({ member: z.int() }), z.object({ name })]));
+      const newUser = (called: string) => (db.prepare('INSERT INTO users (name, created_at) VALUES (?, ?) RETURNING id').get(called, Date.now()) as { id: number }).id;
+      const userId = db.transaction(() => {
+        let member: MemberRow | undefined;
+        if ('member' in input) {
+          member = db.prepare('SELECT * FROM members WHERE id = ? AND removed_at IS NULL').get(input.member) as MemberRow | undefined;
+          if (!member) throw fail(404, 'That person is no longer here.');
+        } else {
+          const home = db.prepare('SELECT id FROM households ORDER BY id LIMIT 1').get() as { id: number } | undefined;
+          if (!home) return newUser(input.name); // The app then asks them to start the first household.
+          member = addMember(home.id, input.name, 'adult');
+        }
+        if (member.user_id !== null) return member.user_id;
+        const id = newUser(member.name);
+        db.prepare('UPDATE members SET user_id = ? WHERE id = ?').run(id, member.id);
+        db.prepare('DELETE FROM invites WHERE member_id = ?').run(member.id);
+        changed(member.household_id);
+        return id;
+      })();
+      signIn(c, userId);
+      return c.json({ ok: true });
+    });
+  }
 
   app.post('/api/auth/signout', (c) => {
     const token = getCookie(c, COOKIE);
@@ -312,10 +350,7 @@ export function createApp({ db, baseUrl, sendMail, trustProxy = false }: Options
     const me = c.get('member');
     adultsOnly(me);
     const input = await body(c, z.object({ name, role }));
-    const used = (db.prepare('SELECT color FROM members WHERE household_id = ? AND removed_at IS NULL').all(me.household_id) as { color: string }[]).map((m) => m.color);
-    const color = PERSON_COLORS.find((p) => !used.includes(p)) ?? PERSON_COLORS[used.length % PERSON_COLORS.length]!;
-    const row = db.prepare('INSERT INTO members (household_id, name, role, color) VALUES (?, ?, ?, ?) RETURNING *').get(me.household_id, input.name, input.role, color) as MemberRow;
-    return c.json(toMember(row));
+    return c.json(toMember(addMember(me.household_id, input.name, input.role)));
   });
 
   api.patch('/members/:id', async (c) => {
@@ -369,7 +404,7 @@ export function createApp({ db, baseUrl, sendMail, trustProxy = false }: Options
       db.prepare('DELETE FROM invites WHERE member_id = ? OR expires_at < ?').run(target.id, Date.now());
       db.prepare('INSERT INTO invites (hash, member_id, expires_at) VALUES (?, ?, ?)').run(hash(code), target.id, Date.now() + INVITE_TTL);
     })();
-    return c.json({ url: `${baseUrl}/join#${code}` });
+    return c.json({ url: `${addressOf(c)}/join#${code}` });
   });
 
   // --- chores and events ---------------------------------------------------

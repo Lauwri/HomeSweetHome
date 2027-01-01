@@ -8,7 +8,7 @@ import { useNow } from '../hooks.ts';
 import { go } from '../router.ts';
 import { Loading } from '../Loading.tsx';
 import { useStore } from '../store.tsx';
-import { Chip, Chips, ConfirmButton, Foot, Form, IconButton, PageTitle, PeriodNav, Segments, Sheet } from '../ui.tsx';
+import { Button, Chip, Chips, Choices, ConfirmButton, Field, Foot, Form, IconButton, Input, PageBar, PeriodNav, Segments, Sheet } from '../ui.tsx';
 
 type Editing = { type: 'expense'; expense: Expense | null } | { type: 'bill'; bill: Bill | null } | { type: 'budget' };
 
@@ -31,8 +31,7 @@ export function Money({ path }: { path: string }) {
   const close = () => setEditing(null);
   return (
     <div className="stack wide">
-      <PageTitle title="Money" />
-      <Segments label="View" value={view} onChange={(v) => go(v === 'budget' ? '/money' : '/money/split', true)} options={[['budget', 'Shared budget'], ['split', 'Split costs']]} />
+      <PageBar><Segments label="View" value={view} onChange={(v) => go(v === 'budget' ? '/money' : '/money/split', true)} options={[['budget', 'Shared budget'], ['split', 'Split costs']]} /></PageBar>
       {error && <p className="error" role="alert">{error}</p>}
       {!money && !error && <Loading />}
       {money && (view === 'budget' ? <Budget money={money} month={month} setMonth={setMonth} today={today} edit={setEditing} /> : <Split money={money} today={today} edit={setEditing} />)}
@@ -60,22 +59,22 @@ function Budget({ money, month, setMonth, today, edit }: { money: MoneyState; mo
         <p className="figure">{total ? `${euros(total - spent)} ${spent > total ? 'over' : 'left'}` : `${euros(spent)} spent`}</p>
         {total > 0 && <><Bar part={spent} whole={total} /><p className="small">{euros(spent)} spent of {euros(total)}</p></>}
       </section>
-      <button type="button" className="btn big" onClick={() => edit({ type: 'expense', expense: null })}>Add an expense</button>
+      <Button big onClick={() => edit({ type: 'expense', expense: null })}>Add an expense</Button>
       <section className="stack">
-        <div className="row between"><h2>To pay</h2><button type="button" className="btn soft" onClick={() => edit({ type: 'bill', bill: null })}>Add a bill</button></div>
+        <div className="row between"><h2>To pay</h2><Button kind="soft" onClick={() => edit({ type: 'bill', bill: null })}>Add a bill</Button></div>
         {state.bills.length ? (
           <ul className="card" style={{ padding: '4px 14px' }}>
             {state.bills.map((b) => (
               <li className="row" style={{ minHeight: 60, padding: '8px 0' }} key={b.id}>
                 <button type="button" className="grow" onClick={() => edit({ type: 'bill', bill: b })}><strong style={{ fontWeight: 550 }}>{b.title}</strong><br /><span className="amount">{euros(b.cents)}</span><br /><span className={b.due < today ? 'small error' : 'small'}>{b.due < today ? `Late, ${shortDay(b.due)}` : `Due ${inSentence(b.due, today)}`}{b.repeat && `, ${REPEATS.find(([r]) => r === b.repeat)![1].toLowerCase()}`}</span></button>
-                <button type="button" className="btn soft" aria-label={`Mark ${b.title} paid`} onClick={() => void act(() => api('POST', `/money/bills/${b.id}/pay`, { due: b.due, date: today }), `${b.title} is paid and in the budget.`)}>Mark paid</button>
+                <Button kind="soft" aria-label={`Mark ${b.title} paid`} onClick={() => void act(() => api('POST', `/money/bills/${b.id}/pay`, { due: b.due, date: today }), `${b.title} is paid and in the budget.`)}>Mark paid</Button>
               </li>
             ))}
           </ul>
         ) : <p className="lead">No bills are waiting.</p>}
       </section>
       <section className="stack">
-        <div className="row between"><h2>Where it went</h2><button type="button" className="btn soft" onClick={() => edit({ type: 'budget' })}>{total ? 'Edit budget' : 'Set a budget'}</button></div>
+        <div className="row between"><h2>Where it went</h2><Button kind="soft" onClick={() => edit({ type: 'budget' })}>{total ? 'Edit budget' : 'Set a budget'}</Button></div>
         <div className="card pad stack" style={{ gap: 14 }}>
           {rows.map((c) => (
             <div className="stack" style={{ gap: 6 }} key={c.id}>
@@ -107,7 +106,7 @@ function Split({ money, today, edit }: { money: MoneyState; today: string; edit:
     ...money.settlements.map((s) => ({ key: `s${s.id}`, date: s.date, s, e: undefined })),
   ].sort((a, b) => b.date.localeCompare(a.date));
   const alone = state.members.filter((m) => m.role === 'adult').length < 2;
-  if (alone && !history.length) return <div className="stack" style={{ alignItems: 'flex-start' }}><p className="lead">Splitting costs needs another adult in the household.</p><button type="button" className="btn" onClick={() => setSheet({ type: 'household' })}>Add a person</button></div>;
+  if (alone && !history.length) return <div className="stack" style={{ alignItems: 'flex-start' }}><p className="lead">Splitting costs needs another adult in the household.</p><Button onClick={() => setSheet({ type: 'household' })}>Add a person</Button></div>;
   return (
     <>
       <p className="figure">{mine === 0 ? 'You are even' : mine > 0 ? `You are owed ${euros(mine)}` : `You owe ${euros(mine)}`}</p>
@@ -116,12 +115,12 @@ function Split({ money, today, edit }: { money: MoneyState; today: string; edit:
           <ul className="card" style={{ padding: '4px 14px' }}>{money.transfers.map((t) => (
             <li className="row" style={{ minHeight: 60 }} key={`${t.from}-${t.to}`}>
               <span className="grow">{t.from === state.me.id ? 'You pay' : `${name(t.from)} pays`} {who(t.to)}</span><span className="amount">{euros(t.cents)}</span>
-              <button type="button" className="btn soft" aria-label={`${name(t.from)} has paid ${name(t.to)}`} onClick={() => void act(() => api('POST', '/money/settlements', { ...t, date: today }), 'Settled.')}>Mark paid</button>
+              <Button kind="soft" aria-label={`${name(t.from)} has paid ${name(t.to)}`} onClick={() => void act(() => api('POST', '/money/settlements', { ...t, date: today }), 'Settled.')}>Mark paid</Button>
             </li>
           ))}</ul>
         </section>
       )}
-      <button type="button" className="btn big" onClick={() => edit({ type: 'expense', expense: null })}>Add a split cost</button>
+      <Button big onClick={() => edit({ type: 'expense', expense: null })}>Add a split cost</Button>
       {history.length > 0 && (
         <section className="stack"><h2>History</h2>
           <ul className="card" style={{ padding: '4px 14px' }}>{history.map(({ key, e, s }) => (e ? (
@@ -139,11 +138,11 @@ function Split({ money, today, edit }: { money: MoneyState; today: string; edit:
 const asText = (cents?: number) => (cents ? (cents / 100).toFixed(2) : '');
 const BAD_AMOUNT = 'Write the amount as 12.50 or 12,50.';
 
-function AmountField({ value, onChange, wrong, start }: { value: string; onChange: (v: string) => void; wrong: boolean; /** Start typing here. */ start: boolean }) {
-  return <label className="field">Amount in euros<input className="input" data-start={start || undefined} required inputMode="decimal" placeholder="0.00" value={value} aria-invalid={wrong} onChange={(e) => onChange(e.target.value)} />{wrong && <span className="error small" role="alert">{BAD_AMOUNT}</span>}</label>;
+function AmountField({ value, onChange, wrong }: { value: string; onChange: (v: string) => void; wrong: boolean }) {
+  return <Field label="Amount in euros" error={wrong && BAD_AMOUNT}><Input required inputMode="decimal" placeholder="0.00" value={value} aria-invalid={wrong} onChange={(e) => onChange(e.target.value)} /></Field>;
 }
 const DayInput = ({ label, value, onChange }: { label: string; value: string; onChange: (v: string) => void }) =>
-  <label className="field">{label}<input className="input" type="date" required value={value} onChange={(e) => onChange(e.target.value)} /></label>;
+  <Field label={label}><Input type="date" required value={value} onChange={(e) => onChange(e.target.value)} /></Field>;
 const categoryOptions = (categories: Category[]): [number | null, string][] => [...categories.map((c): [number, string] => [c.id, c.name]), [null, 'No category']];
 
 function ExpenseSheet({ money, expense, kind, today, close }: { money: MoneyState; expense: Expense | null; kind: Expense['kind']; today: string; close: () => void }) {
@@ -188,13 +187,12 @@ function ExpenseForm({ money, expense, kind, today, title: given = '', onTitle, 
   };
   return (
     <Form onSubmit={save}>
-      <AmountField value={amount} onChange={(v) => { setAmount(v); setWrong(false); }} wrong={wrong} start={!expense} />
-      <label className="field">What was it?<input className="input" required maxLength={200} placeholder={kind === 'budget' ? 'Groceries' : 'Birthday gift'} value={title} onChange={(e) => { setTitle(e.target.value); onTitle?.(e.target.value); }} /></label>
+      <AmountField value={amount} onChange={(v) => { setAmount(v); setWrong(false); }} wrong={wrong} />
+      <Field label="What was it?"><Input required maxLength={200} placeholder={kind === 'budget' ? 'Groceries' : 'Birthday gift'} value={title} onChange={(e) => { setTitle(e.target.value); onTitle?.(e.target.value); }} /></Field>
       {kind === 'budget' ? <Chips legend="Category" options={categoryOptions(money.categories)} value={categoryId} onChange={setCategoryId} /> : (
         <>
           <Chips legend="Who paid" options={choices} value={paidBy} onChange={setPaidBy} />
-          <fieldset><legend>Split evenly between</legend><div className="chips">{choices.map(([id, label]) => <Chip key={id} on={people.includes(id)} onClick={() => setPeople(people.includes(id) ? people.filter((p) => p !== id) : [...people, id])}>{label}</Chip>)}</div>
-            <p className="small" style={{ paddingTop: 6 }}>{!shared ? 'Choose who else shares this.' : cents ? `About ${euros(Math.round(cents / people.length))} each` : ''}</p></fieldset>
+          <Choices legend="Split evenly between" hint={!shared ? 'Choose who else shares this.' : cents ? `About ${euros(Math.round(cents / people.length))} each` : ''}>{choices.map(([id, label]) => <Chip key={id} on={people.includes(id)} onClick={() => setPeople(people.includes(id) ? people.filter((p) => p !== id) : [...people, id])}>{label}</Chip>)}</Choices>
         </>
       )}
       <DayInput label="Day" value={date} onChange={setDate} />
@@ -222,8 +220,8 @@ function BillSheet({ categories, bill, today, close }: { categories: Category[];
   return (
     <Sheet title="Bill" onClose={close}>
       <Form onSubmit={save}>
-        <AmountField value={amount} onChange={(v) => { setAmount(v); setWrong(false); }} wrong={wrong} start={!bill} />
-        <label className="field">What is it for?<input className="input" required maxLength={200} placeholder="Electricity" value={title} onChange={(e) => setTitle(e.target.value)} /></label>
+        <AmountField value={amount} onChange={(v) => { setAmount(v); setWrong(false); }} wrong={wrong} />
+        <Field label="What is it for?"><Input required maxLength={200} placeholder="Electricity" value={title} onChange={(e) => setTitle(e.target.value)} /></Field>
         <DayInput label="Due" value={due} onChange={setDue} />
         <Chips legend="Comes" options={REPEATS} value={repeat} onChange={setRepeat} />
         <Chips legend="Category" options={categoryOptions(categories)} value={categoryId} onChange={setCategoryId} />
@@ -249,14 +247,14 @@ function BudgetSheet({ categories, close }: { categories: Category[]; close: () 
         <div className="stack" style={{ gap: 8 }}>
           {rows.map((r, i) => (
             <div className="row" style={{ gap: 8 }} key={r.id ?? `new${i}`}>
-              <input className="input grow" required maxLength={60} aria-label={`Category ${i + 1}`} placeholder="Category" value={r.name} onChange={(e) => change(i, { name: e.target.value })} />
-              <input className="input" style={{ width: 110 }} inputMode="decimal" aria-label={`Euros a month for ${r.name || `category ${i + 1}`}`} placeholder="€ a month" value={r.amount} onChange={(e) => change(i, { amount: e.target.value })} />
+              <Input className="grow" required maxLength={60} aria-label={`Category ${i + 1}`} placeholder="Category" value={r.name} onChange={(e) => change(i, { name: e.target.value })} />
+              <Input style={{ width: 110 }} inputMode="decimal" aria-label={`Euros a month for ${r.name || `category ${i + 1}`}`} placeholder="€ a month" value={r.amount} onChange={(e) => change(i, { amount: e.target.value })} />
               <IconButton icon="close" bare label={`Remove ${r.name || 'category'}`} onClick={() => setRows(rows.filter((_, j) => j !== i))} />
             </div>
           ))}
         </div>
         {wrong && <p className="error" role="alert">{BAD_AMOUNT}</p>}
-        <button type="button" className="btn soft" onClick={() => setRows([...rows, { id: null, name: '', amount: '' }])}>Add a category</button>
+        <Button kind="soft" onClick={() => setRows([...rows, { id: null, name: '', amount: '' }])}>Add a category</Button>
         <p className="small">Expenses stay when their category is removed.</p>
         <Foot label="Save" />
       </Form>

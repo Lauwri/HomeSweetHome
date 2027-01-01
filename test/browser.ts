@@ -37,6 +37,8 @@ async function open(options: BrowserContextOptions = phone) {
 }
 const shot = async (page: Page, name: string) => {
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+  const sizes = await page.evaluate(() => [...document.querySelectorAll('.main h2, dialog h2')].filter((h) => !h.closest('.big-month, .shopping, .minor')).map((h) => getComputedStyle(h).fontSize));
+  assert.ok(sizes.every((size) => size === '18px'), `${name} has headers of ${sizes.join(', ')}`);
   assert.ok(overflow <= 0, `${name} is ${overflow}px too wide`);
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/${name}.png` });
 };
@@ -84,11 +86,11 @@ try {
   await ben.getByText('Check your email').waitFor();
   await ben.goto(mailedLink());
   await button(ben, 'Sign in').click();
-  await ben.getByRole('heading', { name: 'All clear, Ben' }).waitFor();
+  await ben.getByText('All clear, Ben').waitFor();
   const kim = await open();
   await kim.goto(links[1]!);
   await button(kim, 'Join').click();
-  await kim.getByRole('heading', { name: 'All done, Kim!' }).waitFor();
+  await kim.getByText('All done, Kim!').waitFor();
   await button(ann, 'Open the app').click();
   step('invited an adult by email and a child by link');
 
@@ -118,11 +120,22 @@ try {
   // --- the form itself
   const dialog = ann.getByRole('dialog');
   await button(ann, 'Add anything').click();
-  await ann.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'What is it?');
+  // A field would open the keyboard on a phone, and Close is too easy to press by mistake.
+  assert.equal(await dialog.evaluate((d) => document.activeElement === d), true, 'opening the form moves to something in it');
   for (const row of ['Time', 'Repeats', 'Who can take it']) await unfold(ann, row);
   const [send, sheet] = [await dialog.getByRole('button', { name: 'Add', exact: true }).boundingBox(), await dialog.boundingBox()];
   assert.ok(send!.y + send!.height <= sheet!.y + sheet!.height, 'Add is out of view with everything open');
   await shot(ann, '04b-add-all-open');
+  const day = async (name: string) => (await dialog.getByRole('button', { name, exact: true }).boundingBox())!.y;
+  assert.equal(await day('Today'), await day('Someday'), 'the days do not fit on one line');
+  const body = dialog.locator('.sheet-body');
+  await body.evaluate((b) => { b.scrollTop = 0; });
+  const top = async () => (await button(ann, 'Close').boundingBox())!.y;
+  const before = await top();
+  assert.ok(await body.evaluate((b) => { b.scrollTop = b.scrollHeight; return b.scrollTop > 0; }), 'the form is too short to test scrolling');
+  assert.equal(await top(), before, 'Close scrolls away');
+  const [starts, ends, card] = [await ann.getByLabel('Starts').boundingBox(), await ann.getByLabel('Ends').boundingBox(), await dialog.locator('.folds').boundingBox()];
+  assert.ok(starts!.x + starts!.width < ends!.x && ends!.x + ends!.width < card!.x + card!.width, 'the times overlap or do not fit');
   await ann.getByLabel('Starts').fill('22:00');
   await ann.getByLabel('Ends').fill('01:00');
   await dialog.getByText('22:00 to 01:00, 3 h').waitFor();
@@ -224,15 +237,53 @@ try {
   await button(ann, 'Plan').click();
   assert.equal(await button(ann, 'Day').count(), 0, 'the calendar still has a Day view');
   await button(ann, 'Week').click();
-  await ann.getByText('Order the cake').waitFor();
+  const row = (page: Page, date: string) => page.locator('.day').nth(weekday(date));
+  await row(ann, today).getByText('Order the cake').waitFor();
+  assert.equal(await ann.locator('.day').count(), 7, 'the week does not show every day');
+  assert.equal(await ann.locator('.days').getByText('Empty the dishwasher').count(), 0, 'what happens every day is repeated on the days');
+  await ann.locator('.every-day').getByText('Empty the dishwasher').waitFor();
+  assert.equal(await ann.getByText('Clean the oven').count(), 0, 'the week shows what has no day');
+  const fills = async () => ann.evaluate(() => {
+    const [last, dock, add, main] = ['.day:last-child', '.dock', '.add', '.main'].map((s) => document.querySelector(s)!.getBoundingClientRect());
+    return { gap: Math.round(dock!.top - last!.bottom), covered: last!.top > add!.top, scrolls: document.querySelector('.main')!.scrollHeight - main!.height };
+  });
+  assert.deepEqual(await fills(), { gap: 12, covered: false, scrolls: 0 }, 'the days do not fill the height');
+  await ann.setViewportSize({ width: 390, height: 480 });
+  assert.ok((await fills()).scrolls > 0, 'a full week does not scroll');
+  await ann.locator('.main').evaluate((m) => { m.scrollTop = m.scrollHeight; });
+  assert.equal((await fills()).gap, 12, 'the last day does not scroll into view');
+  await ann.setViewportSize(phone.viewport!);
+  await row(ann, today).click();
+  await shot(ann, '12b-day');
+  await dialog.getByRole('button', { name: 'Mark Order the cake done' }).click();
+  await dialog.locator('.done', { hasText: 'Order the cake' }).waitFor();
+  await dialog.getByRole('button', { name: 'Mark Order the cake done' }).click();
+  await dialog.locator('.done', { hasText: 'Order the cake' }).waitFor({ state: 'detached' });
+  await button(ann, 'Add something').click();
+  await ann.getByLabel('What is it?').waitFor();
+  await ann.goBack();
+  await dialog.waitFor({ state: 'detached' });
+  assert.match(new URL(ann.url()).pathname, /^\/plan/, 'going back from a day left the page');
   await button(ann, 'Add anything').click();
   assert.equal(await dialog.getByRole('button', { name: 'Today', exact: true }).getAttribute('aria-pressed'), 'true', 'adding ignores the day that is picked');
   await button(ann, 'Close').click();
   await shot(ann, '12-week');
-  await button(ann, 'Add to Today').waitFor();
-  await button(ann, 'Month').click();
+  for (const [view, days] of [['Week', '.period'], ['Month', '.month']] as const) {
+    await button(ann, view).click();
+    const top = async () => (await ann.locator(days).boundingBox())!.y;
+    const before = await top();
+    await button(ann, `Next ${view.toLowerCase()}`).click();
+    await button(ann, `Back to this ${view.toLowerCase()}`).waitFor();
+    assert.equal(await top(), before, `the ${view} view jumps when leaving today`);
+    await button(ann, `Back to this ${view.toLowerCase()}`).click();
+    await ann.getByText(`This ${view.toLowerCase()}`, { exact: true }).waitFor();
+    assert.equal(await top(), before, `the ${view} view jumps when coming back`);
+  }
+  await ann.locator('.month').getByText('Order the cake').waitFor();
   await shot(ann, '13-month');
-  await button(ann, 'Backlog').click();
+  await ann.getByRole('button', { name: `Open the week of ${longDay(today)}`, exact: false }).click();
+  await row(ann, today).getByText('Order the cake').waitFor();
+  await button(ann, 'Backlog 1').click();
   await ann.getByRole('heading', { name: 'Plan' }).waitFor();
   await shot(ann, '14-backlog');
   await ann.reload();
@@ -241,9 +292,13 @@ try {
 
   // --- calendar on a computer
   await button(ben, 'Plan').click();
-  await button(ben, /^Clean the oven/, false).click();
   await shot(ben, '15-week-desktop');
-  await ben.getByRole('region', { name: longDay(today) }).getByRole('button', { name: 'Put it here' }).click();
+  await button(ben, 'Backlog 1').click();
+  await shot(ben, '15b-backlog-desktop');
+  await button(ben, 'Plan it').click();
+  await ben.getByRole('dialog').getByRole('button', { name: 'Today', exact: true }).click();
+  await button(ben, 'Save').click();
+  await button(ben, 'Week').click();
   await ben.locator('.pill', { hasText: 'Clean the oven' }).click();
   await ben.getByRole('dialog').getByRole('button', { name: 'Me', exact: true }).click();
   await unfold(ben, 'Time');
@@ -270,8 +325,9 @@ try {
   await ann.locator('.done', { hasText: 'Empty the dishwasher' }).waitFor();
   await button(ann, 'Plan').click();
   await ann.goto(`${BASE}/plan/week/${addDays(today, weekday(today) === 6 ? -6 : 1)}`);
-  await ann.getByRole('heading', { name: 'Plan' }).waitFor();
-  assert.equal(await ann.locator('.line .done').count(), 0, 'ticking one day ticked another');
+  await ann.locator('.day').nth((weekday(today) + 1) % 7).click();
+  await dialog.getByText('Empty the dishwasher').waitFor();
+  assert.equal(await dialog.locator('.line .done').count(), 0, 'ticking one day ticked another');
   step('ticking a repeating chore only counts for that day');
 
   // --- food
@@ -308,13 +364,15 @@ try {
   // --- money
   assert.equal(await button(kim, 'Money').count(), 0, 'a child sees the Money tab');
   await kim.goto(`${BASE}/money`);
-  await kim.getByRole('heading', { name: /Kim/ }).waitFor();
+  await kim.getByText(/(Hi|All done),? Kim/).waitFor();
   await button(ann, 'Money').click();
   await button(ann, 'Set a budget').click();
   await ann.getByLabel('Euros a month for Groceries').fill('700');
   await ann.getByLabel('Euros a month for Home').fill('900,00');
   await button(ann, 'Save').click();
   await ann.getByText('€1,600.00 left').waitFor();
+  const clear = await ann.locator('.main').evaluate((main) => { main.scrollTop = main.scrollHeight; return main.lastElementChild!.getBoundingClientRect().bottom <= document.querySelector('.add')!.getBoundingClientRect().top; });
+  assert.ok(clear, 'the add button covers the end of the page');
   await button(ann, 'Add anything').click(); // On Money this starts with an expense.
   await ann.getByLabel('What was it?').fill('Corner Market');
   await ann.getByLabel('Amount in euros').fill('1,2,3');

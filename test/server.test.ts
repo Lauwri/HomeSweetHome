@@ -397,3 +397,36 @@ describe('undo', () => {
     expect((await ann.state()).shopping.map((s) => [s.title, s.done])).toEqual([['Milk', true], ['Bread', true], ['Rice', false]]);
   });
 });
+
+describe('entering by name while developing', () => {
+  const open = (devSignIn: boolean, store = db) => createApp({ db: store, baseUrl: 'http://localhost:5173', sendMail: async () => {}, devSignIn });
+  const HOST = '192.168.1.5:5173';
+  const post = (to: ReturnType<typeof createApp>, body: unknown, host = HOST, origin = `http://${host}`) =>
+    to.request('/api/dev/enter', { method: 'POST', headers: { host, origin, 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  const me = async (to: ReturnType<typeof createApp>, res: Response) =>
+    (await to.request('/api/me', { headers: { host: HOST, cookie: res.headers.get('set-cookie')!.split(';')[0]! } })).json() as Promise<any>;
+
+  it('is not there unless asked for', async () => {
+    const real = open(false);
+    expect((await post(real, { member: annId }, 'localhost:5173')).ok).toBe(false);
+    expect((await real.request('/api/dev/people')).ok).toBe(false);
+  });
+  it('lets someone back in as themselves, and someone new into the household', async () => {
+    const dev = open(true);
+    expect((await me(dev, await post(dev, { member: annId }))).user.email).toBe('ann@example.com');
+    expect((await me(dev, await post(dev, { name: 'Sam' }))).member).toMatchObject({ name: 'Sam', role: 'adult' });
+    expect((await ann.state()).members.map((m) => m.name)).toEqual(['Ann', 'Ben', 'Kim', 'Sam']);
+    expect((await post(dev, { name: ' ' })).status).toBe(400);
+    expect((await post(dev, { member: 999 })).status).toBe(404);
+  });
+  it('lets the first person in to start a household', async () => {
+    const dev = open(true, openDb(':memory:'));
+    expect(await me(dev, await post(dev, { name: 'Sam' }))).toEqual({ user: { email: null, name: 'Sam' }, member: null });
+  });
+  it('refuses other websites, also ones that point their name at this computer', async () => {
+    const dev = open(true);
+    expect((await post(dev, { member: annId }, HOST, 'http://evil.test')).status).toBe(403);
+    expect((await post(dev, { member: annId }, 'evil.test:5173')).status).toBe(403);
+    expect((await dev.request('/api/dev/people', { headers: { host: 'evil.test:5173' } })).status).toBe(403);
+  });
+});

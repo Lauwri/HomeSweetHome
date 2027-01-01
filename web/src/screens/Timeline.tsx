@@ -4,7 +4,7 @@ import { timeRange } from '../format.ts';
 import { useNow } from '../hooks.ts';
 import { entryLook, itemMeta } from '../model.ts';
 import { useStore } from '../store.tsx';
-import { Avatars, Tick } from '../ui.tsx';
+import { Avatars, Button, Tick } from '../ui.tsx';
 import { useEntryActions } from './Rows.tsx';
 
 export interface Column { key: string; name: string; entries: Entry[] }
@@ -25,7 +25,7 @@ export function HourGrid({ columns, header, hourHeight, onPick }: { columns: Col
 
   return (
     <div className="stack">
-      {from > 0 && <button type="button" className="btn soft" style={{ alignSelf: 'flex-start' }} onClick={() => setEarly(true)}>Show earlier hours{over > 0 && `, ${over} ${over === 1 ? 'thing' : 'things'}`}</button>}
+      {from > 0 && <Button kind="soft" style={{ alignSelf: 'flex-start' }} onClick={() => setEarly(true)}>Show earlier hours{over > 0 && `, ${over} ${over === 1 ? 'thing' : 'things'}`}</Button>}
       {header}
       <div className="hours">
         <span className="rail" /><span className="elapsed" style={{ height: nowTop }} />
@@ -63,7 +63,7 @@ export function HourGrid({ columns, header, hourHeight, onPick }: { columns: Col
   );
 }
 
-/** The day list under Week and Month: the same day as a short timeline. */
+/** One day of the calendar as a short timeline. */
 export function DayLine({ date, entries }: { date: string; entries: Entry[] }) {
   const { state } = useStore();
   const { open, toggle } = useEntryActions();

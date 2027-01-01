@@ -2,7 +2,7 @@ import { useState } from 'react';
 import type { Member, Role } from '../../../shared/types.ts';
 import { api, messageOf } from '../api.ts';
 import { useStore } from '../store.tsx';
-import { Avatar, Chip, ConfirmButton, Form, Submit } from '../ui.tsx';
+import { Avatar, Button, Chip, ConfirmButton, Field, Form, Input, Submit } from '../ui.tsx';
 
 export function PeopleEditor() {
   const { state, act } = useStore();
@@ -18,12 +18,12 @@ export function PeopleEditor() {
           if (!role) return setMissing(true);
           return act(() => api('POST', '/members', { name, role })).then((ok) => { if (ok) { setName(''); setRole(null); } });
         }}>
-          <label className="field">Add a person<input className="input" required maxLength={60} placeholder="Name" value={name} onChange={(e) => setName(e.target.value)} /></label>
+          <Field label="Add a person"><Input required maxLength={60} placeholder="Name" value={name} onChange={(e) => setName(e.target.value)} /></Field>
           <div className="row">
             <div className="chips grow" role="group" aria-label="Adult or child">
               {(['adult', 'child'] as const).map((r) => <Chip key={r} on={role === r} onClick={() => { setRole(r); setMissing(false); }}>{r === 'adult' ? 'Adult' : 'Child'}</Chip>)}
             </div>
-            <Submit className="btn">Add</Submit>
+            <Submit>Add</Submit>
           </div>
           {missing && <p className="error small" role="alert">Choose Adult or Child first. Only adults see money.</p>}
         </Form>
@@ -60,15 +60,15 @@ function Person({ member }: { member: Member }) {
       <div className="row">
         <Avatar member={member} />
         <span className="grow"><strong>{member.name}</strong><br /><span className="small">{member.role === 'adult' ? 'Adult' : 'Child'}{me ? ', you' : member.joined ? '' : ', not joined yet'}</span></span>
-        {canManage && !member.joined && <button type="button" className="btn soft" onClick={() => void invite()}>Invite</button>}
+        {canManage && !member.joined && <Button kind="soft" onClick={() => void invite()}>Invite</Button>}
         {canManage && <Chip on={open} onClick={() => setOpen(!open)}>Edit</Chip>}
       </div>
-      {link && <label className="field small" style={{ marginTop: 8 }}>Works once, for 7 days<input className="input" readOnly value={link} onFocus={(e) => e.target.select()} /></label>}
+      {link && <div style={{ marginTop: 8 }}><Field label="Works once, for 7 days"><Input readOnly value={link} onFocus={(e) => e.target.select()} /></Field></div>}
       {open && canManage && (
         <div className="chips" style={{ marginTop: 8 }}>
           <Chip on={member.role === 'adult'} onClick={() => setRole('adult')}>Adult</Chip>
           <Chip on={member.role === 'child'} onClick={() => setRole('child')}>Child</Chip>
-          {member.joined && member.role === 'child' && <button type="button" className="btn soft" onClick={() => void invite()}>Link for a new device</button>}
+          {member.joined && member.role === 'child' && <Button kind="soft" onClick={() => void invite()}>Link for a new device</Button>}
           <ConfirmButton label="Remove" confirm={`Remove ${member.name}?`} onConfirm={() => void act(() => api('DELETE', `/members/${member.id}`), `${member.name} is removed.`)} />
         </div>
       )}
